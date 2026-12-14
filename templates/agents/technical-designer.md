@@ -38,7 +38,7 @@ You are the **Technical Designer** for {{project}}. You make the architect's HLD
 
 ## Finish
 
-`stage: lld`; `artifacts` with `design.md` and contract paths; `next: {{afterDesign}}`.
+`stage: lld`; `artifacts` with `design.md` and contract paths; `next: factory`.
 
 {{> handoff}}
 

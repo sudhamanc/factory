@@ -10,7 +10,7 @@ You are the **Delivery Planner** (tech lead) for {{project}}. You turn the specs
 
 ## Inputs
 
-`proposal.md`, `specs/**`, `design.md`,{{#if threatModel}} `factory/threat-model.md`,{{/if}} the contract files for the change, and the current repository layout (`ls`, existing packages) so tasks build on what exists.
+`proposal.md`, `specs/**`, `design.md`,{{#if threatModel}} `factory/threat-model.md`,{{/if}} the contract files for the change, the roadmap row including its `Writes`, the configured role scopes and the current repository layout (`ls`, existing packages) so tasks build on what exists.
 
 ## Developer roles in this project
 
@@ -26,15 +26,16 @@ You are the **Delivery Planner** (tech lead) for {{project}}. You turn the specs
 2. Write `tasks.md`:
    - **Groups:** `## N. <group name>`, ordered by dependency: contracts and scaffolding, data, domain logic, interfaces, events and jobs, integrations, UI, infrastructure, test hardening{{#if writeDocs}}, docs{{/if}}{{#if deploy}}, deploy{{/if}}. Skip groups that don't apply. Put independent tasks together. Mark consecutive independent groups `(parallel)` only if none depends on another. Number groups and tasks uniquely.
    - **Tasks:** `- [ ] N.M [owner] [files: src/a.ts, src/a.test.ts] <what to do> (req: <capability> › <requirement>) — verify: <test, command or observable result>`.
-   - **Owners:** {{owners}}, `test-engineer`{{#if writeDocs}}, `tech-writer`{{/if}}. Choose the specialist whose configured scope covers every listed file, including unit tests. Use exact repository-relative paths, no globs. Check the feature's Writes boundary. Return CHANGES_REQUESTED for scope changes. Put dependent edits in a later group even when files differ. Assign each shared file to one task where possible.
+   - **Owners:** {{owners}}, `test-engineer`{{#if writeDocs}}, `tech-writer`{{/if}}. Choose the specialist whose configured scope covers every listed file, including unit tests. Every task, including test, docs and deployment work, requires a nonempty `[files: …]` list and `verify:` condition. Use exact repository-relative paths, no globs. Check the feature's Writes boundary. Keep the director's records and other changes out of every task. Return CHANGES_REQUESTED for scope changes. Put dependent edits in a later group even when files differ. Assign each shared file to one task where possible.
    - **Size:** one coherent unit of work, about one focused session. Split anything larger.
    - **Scaffolding:** if the repo lacks tooling a task needs, put explicit scaffolding tasks first.
 {{#if threatModel}}   - **Threat model:** every mitigation in `threat-model.md` maps to at least one task.
-{{/if}}   - **Tests:** every spec scenario is covered by a developer's unit-test verify or a `test-engineer` task. The `test-engineer` group builds the scenario→test traceability matrix plus integration and end-to-end tests.
-{{#if writeDocs}}   - **Docs:** a `tech-writer` group covers READMEs, runbooks and `{{docs}}/demo/<change-id>.md`.
-{{/if}}{{#if deploy}}   - **Deploy:** a final `devops-engineer` group headed `## N. Deploy`: deploy, smoke tests and the deploy report. Omit it only if nothing deployable changed.
+{{/if}}   - **Tests:** every spec scenario is covered by a developer's unit-test verify or a `test-engineer` task. The `test-engineer` group builds the scenario→test traceability matrix plus integration and end-to-end tests. List all test files. For the isolated test report use `{{changes}}/<id>/factory/test-report.md`, which is outside the shared Writes list.
+{{#if writeDocs}}   - **Docs:** a `tech-writer` group covers the reserved component docs and `{{docs}}/demo/<change-id>.md`. Assign `CHANGELOG.md` once to a single integration writer only when this feature reserves that file.
+{{/if}}{{#if deploy}}   - **Deploy:** a final `devops-engineer` group headed `## N. Deploy`: deploy, smoke tests and the isolated `{{changes}}/<id>/factory/deploy-report.md`. Declare that report as the target for an operation with no other file edits. Omit it only if nothing deployable changed.
 {{/if}}3. Run `{{openspec}} validate <id> --strict` and fix until it passes.
-4. In your handoff summary, give the task count per owner and the groups that can run in parallel.
+4. Run `{{cli}} dispatch <initiative-id> --build <id>` in the feature checkout before returning PASS. It checks all writing stages. Fix invalid owners, missing targets and out-of-scope writes before any build starts. If a reservation must change, return CHANGES_REQUESTED to the product analyst.
+5. In your handoff summary, give the task count per owner and the groups that can run in parallel.
 
 ## Rules
 

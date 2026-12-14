@@ -51,7 +51,7 @@ const tasks = [
   '## 3. Integration',
   '- [ ] 3.1 [backend-developer] [files: src/int.js] Join — verify: integration',
   '## 4. Tests',
-  '- [ ] 4.1 [test-engineer] Final tests',
+  '- [ ] 4.1 [test-engineer] [files: src/a.test.js] Final tests — verify: suite',
 ].join('\n');
 
 test('build batches split one role, defer conflicts and enforce group barriers', () => {

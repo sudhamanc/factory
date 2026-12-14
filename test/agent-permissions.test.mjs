@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { DEFAULTS, roleWrites, validate } from '../src/config.mjs';
+import { render } from '../src/render.mjs';
+
+const configured = () => {
+  const config = structuredClone(DEFAULTS);
+  config.stages.deploy = true;
+  config.deployment = {
+    target: 'staging',
+    deploy: 'fixture publish --target staging',
+    teardown: 'fixture teardown --target=staging',
+  };
+  return config;
+};
+const files = (config, change) => render(import.meta.dirname, config, { change });
+const prompt = (agents, role) => agents.get('agents/' + role + '.md');
+
+// Read generated rules, using OpenCode's whole-string, last-match semantics.
+// This test harness only evaluates data. It never executes a project command.
+function effect(agents, role, action, resource) {
+  const header = prompt(agents, role).split('\n---\n')[0];
+  const rules = header.matchAll(/  - action: (.*)\n    resource: (.*)\n    effect: (\w+)/g);
+  let decision;
+  for (const [, verb, path, result] of rules) {
+    if (JSON.parse(verb) !== action) continue;
+    const pattern = JSON.parse(path);
+    const escaped = pattern.split('*').map((s) => s.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&')).join('.*');
+    if (new RegExp('^' + escaped + '$').test(resource) ||
+        (action === 'shell' && pattern === resource + ' *')) decision = result;
+  }
+  return decision;
+}
+
+test('deployment is off by default and requires two exact, distinct target-bound commands', () => {
+  for (const override of [
+    undefined,
+    { target: 'staging' },
+    { ...configured().deployment, deploy: 'fixture publish production' },
+    { ...configured().deployment, teardown: 'fixture teardown *' },
+    { ...configured().deployment, teardown: 'fixture teardown ; echo staging' },
+    { ...configured().deployment, teardown: configured().deployment.deploy },
+  ]) {
+    assert.throws(() => files({ ...configured(), deployment: override }), /deployment/);
+  }
+  const cfg = configured();
+  const agents = files(cfg, 'add-export');
+  const ops = 'devops-engineer';
+  for (const command of [cfg.deployment.deploy, cfg.deployment.teardown]) {
+    assert.ok(prompt(agents, ops).includes(command));
+    assert.equal(effect(agents, ops, 'shell', command), 'ask');
+    assert.equal(effect(agents, 'backend-developer', 'shell', command), 'deny');
+    assert.equal(effect(agents, ops, 'shell', command.replace('staging', 'production')), 'deny');
+    assert.equal(effect(agents, ops, 'shell', command + ' --force'), 'deny');
+  }
+  cfg.stages.deploy = false;
+  const disabled = files(cfg, 'add-export');
+  assert.equal(effect(disabled, ops, 'shell', cfg.deployment.deploy), 'deny');
+  assert.doesNotMatch(prompt(disabled, ops), /## Mode .deploy./);
+});
+
+test('only the assigned specialist can edit each report, including under broad product globs', () => {
+  const cfg = configured();
+  cfg.developers['frontend-developer'].writes = ['**'];
+  const owners = {
+    'review-code.md': 'code-reviewer',
+    'review-security.md': 'security-reviewer',
+    'threat-model.md': 'security-reviewer',
+    'test-report.md': 'test-engineer',
+    'deploy-report.md': 'devops-engineer',
+    'log.md': null,
+  };
+  const agents = files(cfg, 'add-export');
+  const roles = [...agents.keys()].filter((f) => f.startsWith('agents/')).map((f) => f.slice(7, -3));
+  for (const [report, owner] of Object.entries(owners)) {
+    for (const role of roles) {
+      const local = 'openspec/changes/add-export/factory/' + report;
+      assert.equal(effect(agents, role, 'edit', local), role === owner ? 'allow' : 'deny', role + ' / ' + report);
+      assert.equal(effect(agents, role, 'edit', local.replace('add-export', 'add-login')), 'deny');
+    }
+  }
+  for (const file of ['.factory/config.json', '.opencode/agents/factory.md', 'src/.env', '.git/config'])
+    assert.equal(effect(agents, 'frontend-developer', 'edit', file), 'deny');
+  for (const command of ['gate start', 'sync', 'log --change add-export', 'handoff accept', 'evidence write',
+    'dispatch launch --limit 4 --claim', 'dispatch launch --release fake'])
+    assert.equal(effect(agents, 'frontend-developer', 'shell', 'software-factory ' + command), 'deny', command);
+  assert.equal(effect(agents, 'code-reviewer', 'shell', 'software-factory evidence digest add-export'), 'allow');
+  assert.equal(effect(agents, 'code-reviewer', 'shell', 'software-factory evidence write'), 'deny');
+  assert.notEqual(effect(agents, 'product-analyst', 'shell', 'software-factory dispatch launch'), 'deny');
+});
+
+test('neutral prompts reserve intake documents and scoped prompts require valid change IDs', () => {
+  const neutral = files(DEFAULTS);
+  assert.equal(effect(neutral, 'product-analyst', 'edit', 'docs/roadmap/launch.md'), 'allow');
+  assert.equal(effect(neutral, 'solution-architect', 'edit', 'docs/architecture/brief.md'), 'allow');
+  assert.equal(effect(neutral, 'code-reviewer', 'edit', 'openspec/changes/add-test/factory/review-code.md'), 'deny');
+  for (const id of ['*', '../../escape', 'intake', 'archive', 'a'.repeat(81)]) assert.throws(() => files(DEFAULTS, id));
+  const scoped = files(DEFAULTS, 'a'.repeat(80));
+  assert.equal(effect(scoped, 'solution-architect', 'edit', 'docs/architecture/brief.md'), 'deny');
+  assert.equal(effect(scoped, 'product-analyst', 'edit', 'docs/roadmap/launch.md'), 'deny');
+});
+
+test('rendering neutral prompts after a feature restores the original permissions and routing', () => {
+  const before = files(DEFAULTS);
+  const scoped = files(DEFAULTS, 'add-export');
+  const report = 'openspec/changes/add-export/factory/review-code.md';
+  assert.equal(effect(scoped, 'code-reviewer', 'edit', report), 'allow');
+  for (const role of ['product-analyst', 'solution-architect', 'technical-designer'])
+    assert.match(prompt(scoped, role), /next: factory/);
+  const restored = files(DEFAULTS);
+  assert.deepEqual(restored, before);
+  assert.equal(effect(restored, 'code-reviewer', 'edit', report), 'deny');
+});
+
+test('developer metadata has safe scalar encoding, field validation and reserved IDs', () => {
+  const cfg = structuredClone(DEFAULTS);
+  const d = cfg.developers['backend-developer'];
+  d.description = 'API: "formats" # not a YAML comment';
+  d.color = '#abcdef';
+  const body = prompt(files(cfg), 'backend-developer');
+  assert.equal(JSON.parse(/^description: (.*)$/m.exec(body)[1]), d.description);
+  assert.equal(JSON.parse(/^color: (.*)$/m.exec(body)[1]), d.color);
+  for (const invalid of [
+    { writes: ['../src'] }, { writes: [7] }, { skills: 'oops' }, { checks: [false] },
+    { color: 'red' }, { title: 5 }, { description: 'test\nmode: primary' },
+  ]) assert.throws(() => validate({ ...cfg, developers: { engineer: { ...d, ...invalid } } }));
+  for (const id of ['explore', 'build', 'plan', 'general', 'summary', 'factory', 'tech-writer', 'constructor'])
+    assert.throws(() => validate({ ...cfg, developers: { [id]: d } }), /reserved/);
+});
+
+test('custom CLI names receive equivalent shell protections and path patterns fail closed', () => {
+  const config = structuredClone(DEFAULTS);
+  config.cli = 'npx software-factory';
+  const agents = files(config);
+  for (const name of ['software-factory', config.cli]) {
+    for (const operation of ['sync', 'init', 'sync --change add-test', 'handoff start', 'gate complete'])
+      assert.equal(effect(agents, 'product-analyst', 'shell', name + ' ' + operation), 'deny');
+  }
+  assert.throws(() => validate({ ...config, cli: 'factory; extra' }), /cli/);
+  for (const path of ['../docs', '*', '/tmp', 'docs; extra'])
+    assert.throws(() => validate({ ...config, paths: { ...config.paths, docs: path } }), /paths.docs/);
+});
+
+test('custom paths move default write permissions and preserve explicit overrides', () => {
+  const cfg = structuredClone(DEFAULTS);
+  Object.assign(cfg.paths, { docs: 'manual', contracts: 'interfaces', tests: 'qa' });
+  const agents = files(cfg, 'add-export');
+  assert.equal(effect(agents, 'technical-designer', 'edit', 'interfaces/orders.json'), 'allow');
+  assert.equal(effect(agents, 'technical-designer', 'edit', 'contracts/orders.json'), 'deny');
+  assert.equal(effect(agents, 'solution-architect', 'edit', 'manual/adr/first.md'), 'allow');
+  assert.equal(effect(agents, 'test-engineer', 'edit', 'qa/coverage.js'), 'allow');
+  cfg.roles['tech-writer'].writes = ['handbook/**'];
+  assert.deepEqual(roleWrites(cfg, 'tech-writer'), ['handbook/**']);
+});

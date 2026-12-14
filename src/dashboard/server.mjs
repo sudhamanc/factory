@@ -70,7 +70,7 @@ export function board(
   telemetry = provider(config),
   activity = activityProvider(base),
 ) {
-  const controls = gate(join(base, config.paths.state)),
+  const controls = gate(join(base, config.paths.state), config.loops),
     read = reader(base, config.paths),
     sessions = new Map();
   let current,

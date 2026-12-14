@@ -142,6 +142,7 @@ test('sync follows configuration: roles, stages, overlays and hand-written files
   await edit(root, (c) => {
     c.developers['data-engineer'] = { title: 'Data Engineer', writes: ['pipelines/**'], checks: ['make test'] };
     c.stages = { threatModel: false, docs: false, deploy: true };
+    c.deployment = { target: 'staging', deploy: 'release deploy --target staging', teardown: 'release destroy --target staging' };
   });
   await mkdir(join(root, '.factory/roles'), { recursive: true });
   await writeFile(join(root, '.factory/roles/data-engineer.md'), 'Use dbt for every model.');
@@ -159,7 +160,7 @@ test('sync follows configuration: roles, stages, overlays and hand-written files
   assert.match(factory, /Stage 11: Deploy/);
   assert.match(factory, /`\[data-engineer\]`/);
   assert.match(await read(root, '.opencode/agents/devops-engineer.md'), /## Mode `deploy`/);
-  assert.match(await read(root, '.opencode/agents/technical-designer.md'), /next: delivery-planner/);
+  assert.match(await read(root, '.opencode/agents/technical-designer.md'), /next: factory/);
   assert.equal(await read(root, '.opencode/agents/reviewer.md'), 'hand-written');
   await writeFile(join(root, '.opencode/agents/factory.md'), 'mine');
   assert.deepEqual(sync(root).conflicts, ['agents/factory.md']);
@@ -234,16 +235,16 @@ test('CLI: board, log, gate and doctor work from any subdirectory of the project
   assert.equal(r.status, 0, r.stderr);
   assert.match(await read(root, 'openspec/changes/add-x/factory/log.md'), /## 1\. build · backend-developer · PASS · /);
   assert.equal(cli(sub, 'log', 'check', '--json').status, 0);
-  r = cli(sub, 'gate', 'start', 'run-1', 'add-x', 'test', 'test-engineer');
+  r = cli(sub, 'gate', 'start', 'fcee2d66-baef-4a51-a967-aec70a261b30', 'add-x', 'test', 'test-engineer');
   assert.equal(JSON.parse(r.stdout).state, 'running');
   assert.ok(existsSync(join(root, '.factory/state/controls.sqlite')));
-  r = cli(sub, 'gate', 'start', 'run-1', 'add-x', 'test', 'test-engineer');
+  r = cli(sub, 'gate', 'start', 'fcee2d66-baef-4a51-a967-aec70a261b30', 'add-x', 'test', 'test-engineer');
   assert.equal(r.status, 1);
   assert.equal(JSON.parse(r.stdout).error, 'conflict');
-  r = cli(sub, 'gate', 'start', 'run-2', '(new)', 'scope', 'product-analyst');
+  r = cli(sub, 'gate', 'start', '711044c8-c0c2-4591-89e0-06d80caf79be', '(new)', 'scope', 'product-analyst');
   assert.match(JSON.parse(r.stdout).message, /intake/);
   assert.equal(
-    JSON.parse(cli(sub, 'gate', 'start', 'run-3', 'intake', 'scope', 'product-analyst').stdout).state,
+    JSON.parse(cli(sub, 'gate', 'start', 'dd0a8763-8fb0-4f67-84da-8200cd2f5a67', 'intake', 'scope', 'product-analyst').stdout).state,
     'running',
   );
   r = cli(sub, 'doctor');

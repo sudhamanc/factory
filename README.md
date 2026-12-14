@@ -30,6 +30,8 @@ flowchart TD
     class dashboard monitor
 ```
 
+[Set up the Factory](#1-install-the-tools) · [Meet the agents](#agent-collaboration) · [Define a role](#how-agents-are-defined) · [Follow a task](#how-a-task-changes-hands)
+
 **Start with two separate folders.** The Factory source supplies the CLI and agent templates. The target project owns its code, instructions, configuration and delivery records. Install the CLI once, then repeat steps 2–5 for each project.
 
 ## 1. Install the tools
@@ -49,7 +51,7 @@ npm install -g @opencode/cli
 opencode --version
 ```
 
-Use your existing Factory source folder, or clone [sudhamanc/factory](https://github.com/sudhamanc/factory) into a new folder when the source is available on GitHub. Skip the clone if you already have the files.
+Use your existing Factory source folder, or clone [sudhamanc/factory](https://github.com/sudhamanc/factory) into a new folder. Skip the clone if you already have the files.
 
 ```bash
 git clone https://github.com/sudhamanc/factory.git "$HOME/Factory"
@@ -120,32 +122,110 @@ If `openspec/` already exists, Factory checks for the required skills without re
 
 ### Agent collaboration
 
-The director sends each specialist the feature ID, assigned files and exit criteria. This is the default workflow for one feature. The test engineer checks performance and recovery against the design, and both reviewers must approve. Deployment is disabled by default.
+**`/factory` selects the director, [`factory`](templates/agents/factory.md).** It launches specialists, checks their work, updates completed tasks and asks the human for approvals or blocking decisions. Specialists report back to the director. They use board threads to resolve questions with each other. The arrows below show the order of work for one feature.
 
 ```mermaid
 flowchart TD
-    accTitle: Specialist handoffs for one feature
-    accDescr: After design and planning, developers implement the feature. Tests come before parallel code and security reviews. Findings go back to their owners.
-    analyst["Product analyst<br/>Scope and requirements"] --> architect["Solution architect<br/>High-level design"]
-    architect --> designer["Technical designer<br/>Contracts and detailed design"]
-    designer --> threat["Security reviewer<br/>Threat model"]
-    threat --> planner["Delivery planner<br/>Tasks and file owners"]
-    planner --> build["Developers and DevOps<br/>Implementation and unit tests"]
-    build --> test["Test engineer<br/>Scenario coverage and recovery"]
-    test -->|Pass| code["Code reviewer"]
-    test -->|Pass| security["Security reviewer"]
-    test -->|Fail| build
+    accTitle: How the director coordinates one feature
+    accDescr: The director assigns roles. The analyst, architect, designer and planner prepare the work. Developers and DevOps implement it. Testing precedes two independent reviews. The director routes findings back to the owner.
+    director["factory<br/>Assign work and verify each handoff"] --> analyst["product-analyst<br/>Roadmap and acceptance scenarios"]
+    analyst --> architect["solution-architect<br/>Feature design"]
+    architect --> designer["technical-designer<br/>Contracts and interfaces"]
+    designer --> threat["security-reviewer<br/>Threat model"]
+    threat --> planner["delivery-planner<br/>Name owners and files"]
+    planner --> backend["backend-developer<br/>APIs and domain logic"]
+    planner --> frontend["frontend-developer<br/>UI and accessibility"]
+    planner --> ops["devops-engineer<br/>Infrastructure and CI"]
+    backend --> test["test-engineer<br/>Verify scenarios and recovery"]
+    frontend --> test
+    ops --> test
+    test -->|Pass| code["code-reviewer"]
+    test -->|Pass| security["security-reviewer"]
+    test -->|Fail| repair["Director routes fixes<br/>to the responsible owner"]
     code --> verdict{"Both approve?"}
     security --> verdict
-    verdict -->|Rework| build
-    verdict -->|Yes| writer["Technical writer<br/>Documentation and demo"]
+    verdict -->|Rework| repair
+    repair -->|Retest| test
+    verdict -->|Yes| writer["tech-writer<br/>Documentation and demo"]
+    writer --> archive(["factory<br/>Archive and coordinate integration"])
+    classDef lead fill:#4338CA,stroke:#312E81,color:#FFFFFF,stroke-width:2px
     classDef design fill:#E0E7FF,stroke:#6366F1,color:#1E1B4B
     classDef work fill:#CCFBF1,stroke:#0D9488,color:#134E4A
     classDef gate fill:#FEF3C7,stroke:#D97706,color:#78350F
+    class director,archive lead
     class analyst,architect,designer,planner design
-    class build,writer work
-    class threat,test,code,security,verdict gate
+    class backend,frontend,ops,writer work
+    class threat,test,code,security,verdict,repair gate
 ```
+
+The default `fullstack` preset generates **12 agent definitions**. The director selects from nine core specialists and two developer roles. The `single` preset generates **11** by replacing the two developers with `software-engineer`. These counts describe the available roles. The director launches only the roles a feature needs and can run separate sessions of the same role on independent tasks.
+
+#### Who owns each decision
+
+The role links open the source templates. Paths below use the default project layout. Feature records live under `openspec/changes/<id>/`.
+
+| Planning role | Responsibility | Who uses the result |
+|---|---|---|
+| [`product-analyst`](templates/agents/product-analyst.md) | Splits the request into features, dependencies and write paths. Writes `proposal.md` and acceptance scenarios in `specs/`. | The director schedules the roadmap. The architect and tester use the scenarios. |
+| [`solution-architect`](templates/agents/solution-architect.md) | Establishes the project brief before scope. Defines component boundaries, trade-offs and measurable budgets in `design.md`. | The designer refines the design. The tester checks its budgets. |
+| [`technical-designer`](templates/agents/technical-designer.md) | Adds detailed behavior to `design.md` and specifies interfaces in `contracts/`. | Security reviews the design. Developers implement the contracts. |
+| [`delivery-planner`](templates/agents/delivery-planner.md) | Writes `tasks.md` with owner IDs, files, ordering and a verification step per task. | The director dispatches the named owners and checks off accepted work. |
+
+| Implementation role | Assigned work | Typical write scope |
+|---|---|---|
+| [`backend-developer`](templates/agents/developer.md) | APIs, domain logic, data access and unit tests | `src/**`, `lib/**` |
+| [`frontend-developer`](templates/agents/developer.md) | UI, accessibility and component tests | `web/**`, `app/**`, `public/**` |
+| [`software-engineer`](templates/agents/developer.md) | General implementation and tests in the `single` preset | `src/**`, `lib/**`, `app/**` |
+| [`devops-engineer`](templates/agents/devops-engineer.md) | Infrastructure, CI and release tooling. Deployment is off by default. Enabling it requires a [target and separate approval commands](docs/configuration.md#deployment-policy). | `infra/**`, `.github/**`, `scripts/**` |
+
+| Verification and delivery role | Evidence returned to the director |
+|---|---|
+| [`test-engineer`](templates/agents/test-engineer.md) | Independent tests, coverage, recovery checks and a scenario-to-test matrix in `factory/test-report.md` |
+| [`code-reviewer`](templates/agents/code-reviewer.md) | Correctness, design and maintainability findings with owners in `factory/review-code.md` |
+| [`security-reviewer`](templates/agents/security-reviewer.md) | A design-stage threat model in `factory/threat-model.md` and a separate implementation verdict in `factory/review-security.md` |
+| [`tech-writer`](templates/agents/tech-writer.md) | Component documentation, shared release notes only when assigned, and a walkthrough in `docs/demo/<id>.md` |
+
+Setting `stages.docs` to `false` removes the writer. Turning off `stages.threatModel` skips the design-stage assessment while retaining the security review. OpenCode's built-in `explore` helper is available for read-only investigation and is outside the generated roster.
+
+#### How a task changes hands
+
+Within a single Text Tools feature, the planner could assign two independent slug helpers to separate `software-engineer` sessions. A later task would combine them.
+
+```markdown
+## 1. Slug helpers
+- [ ] 1.1 [software-engineer] [files: src/case.mjs, src/case.test.mjs] Normalize case (req: slugs › Letter case) — verify: uppercase letters become lowercase
+- [ ] 1.2 [software-engineer] [files: src/slug.mjs, src/slug.test.mjs] Collapse spaces (req: slugs › Whitespace) — verify: repeated spaces produce one hyphen
+```
+
+1. **Assign.** The planner chooses the owner. `dispatch --build` validates every task, including test, documentation and deployment targets, before selecting a build batch. The director sends each session its task ID, checkout, inputs, allowed files and acceptance criteria.
+2. **Report.** Each specialist returns a [structured handoff](templates/partials/handoff.md) as JSON with a run UUID, attempt, assigned IDs, changed paths, checks and a verdict. The director validates those fields, including the stage, feature and role, against the recorded assignment. `PASS` sends the work to the director for verification. `CHANGES_REQUESTED` routes a correction to its owner. `FAIL` reports an unmet check. `BLOCKED` sends a decision to the human through the director.
+3. **Resolve.** If a reviewer finds an error in `src/slug.mjs`, the director routes the fix to the slug implementation owner. The test engineer reruns the suite. Both reviewers must approve the retested implementation. The reviewer who raised the finding verifies the fix and closes the [board thread](templates/partials/board.md). Minor findings marked advisory remain visible for follow-up.
+
+### How agents are defined
+
+[OpenCode agent files](https://opencode.ai/docs/agents/) combine metadata and permissions with Markdown instructions. Factory generates them from three sources.
+
+| Source | What to change |
+|---|---|
+| [Role templates](templates/agents) and [shared instructions](templates/partials) in Factory | The role's reusable workflow, expected outputs, handoff format and board rules |
+| `.factory/config.json` in your project | `developers` defines the complete developer roster. `roles` customizes existing core specialists. `writes` sets file globs and `skills` names skills to load. Developers, the tester and DevOps also consume `checks`. |
+| `AGENTS.md` and `.factory/roles/<agent-id>.md` in your project | Project-wide conventions and extra guidance for one role. Role guidance is appended to the prompt. Change permissions in the configuration. |
+
+For example, add the following **entry inside the existing `developers` object** to give a mobile specialist its own scope. Keep the other developer entries you still need. This example assumes a `mobile/` package with a test script.
+
+```json
+{
+  "mobile-developer": {
+    "title": "Mobile Engineer",
+    "description": "Implements mobile screens and their component tests.",
+    "writes": ["mobile/**"],
+    "checks": ["npm --prefix mobile test"],
+    "skills": []
+  }
+}
+```
+
+Use a lowercase kebab-case ID. For example, put “Test each screen with a screen reader and report any inaccessible controls” in `.factory/roles/mobile-developer.md`. Run `software-factory sync` and inspect `.opencode/agents/mobile-developer.md`. The [renderer](src/render.mjs) builds it from the [developer template](templates/agents/developer.md) and includes the new role in the planner's and director's instructions. Edit the inputs above to make lasting changes. A later sync can replace edits to generated files.
 
 ## 3. Configure and verify the project
 
@@ -213,6 +293,14 @@ The command selects the Factory director. The first run proceeds through these c
 2. **Scope.** The analyst writes a roadmap under `docs/roadmap/` with feature IDs, acceptance criteria, dependencies and expected write paths. The director reserves independent work and schedules up to four concurrent agent calls by default.
 3. **Git approvals.** Review the proposed base and staged paths before authorizing a commit. A fresh repository needs its first commit before Git can create feature worktrees. Include the reviewed setup files, project-local skills, brief and roadmap. Exclude `.factory/state/`, secrets and unrelated edits. Approve each worktree only after checking its path and `change/<id>` branch.
 4. **Plan review.** `--checkpoint plan` pauses before implementation. Planning files and Git approval requests can appear earlier. Review each feature's proposal, design, task owners, file scopes and checks in `openspec/changes/<id>/` before approving the build.
+
+### Feature permissions and review evidence
+
+The director runs `software-factory sync --change <id>` in the assigned feature checkout and loads the generated permissions in a fresh OpenCode session. Each reviewer can edit its own report for that change. Shared board threads carry the recipient run ID so two sessions of the same role can work independently.
+
+Tests and both reviews must cover the same implementation. Run `software-factory evidence check <id>` in the feature checkout to verify the recorded results against the current files. A source change requires fresh tests and both reviews. If the checkout or its ignored evidence ledger is lost, repeat verification.
+
+Before staging a feature, the director runs `software-factory sync` followed by `software-factory sync --check` to restore the shared agent files. Keep feature-specific permissions and `.factory/state/` out of commits. See the [agent review](docs/agent-review.md) for the controls and their regression tests.
 
 ### Parallel execution
 

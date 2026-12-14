@@ -7,9 +7,10 @@ import { project } from '../config.mjs';
 import { rows } from '../dashboard/plan.mjs';
 import { features, buildTasks, verifyFiles } from '../dispatch.mjs';
 import { standards } from '../standards.mjs';
+import { requireEvidence } from '../evidence.mjs';
 import { recordPath, transaction } from './records.mjs';
+import { validName as valid, validChange } from '../identity.mjs';
 
-const valid = (id) => typeof id === 'string' && /^[a-z][a-z0-9-]{1,79}$/.test(id);
 const ledger = (root, paths) => recordPath(root, paths.state, 'dispatch.sqlite');
 const readClaims = (db) => db.prepare('SELECT data FROM claims').all().map((r) => JSON.parse(r.data));
 
@@ -26,14 +27,14 @@ export function reservations(root, paths) {
   }
 }
 
-function roadmaps(root, paths) {
+export function roadmaps(root, paths) {
   const dir = recordPath(root, paths.roadmaps);
   return readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => {
     const name = f.slice(0, -3);
     const text = readFileSync(recordPath(dir, f), 'utf8');
     const changes = rows(text, name);
     if (text.split('\n').filter((line) => /^\s*\|\s*\d+[a-z]?\s*\|/.test(line)).length !== changes.length ||
-        changes.some((c) => !valid(c.id)) || new Set(changes.map((c) => c.n)).size !== changes.length)
+        changes.some((c) => !validChange(c.id)) || new Set(changes.map((c) => c.n)).size !== changes.length)
       throw Error('Malformed or duplicate rows in ' + f);
     return { name, changes };
   });
@@ -88,15 +89,19 @@ export function dispatch(root, config, name, { limit = 4, claim = false, release
       const feature = tracks.find((t) => t.name === name)?.changes.find((c) => c.id === (build || verify));
       if (!feature) throw Error('Unknown change in roadmap');
       if (verify || existsSync(join(root, '.git'))) checkBranch(root, feature.id);
-      if (verify) return verifyBranch(root, feature, config, target);
+      if (verify) {
+        requireEvidence(root, config, feature.id);
+        return verifyBranch(root, feature, config, target);
+      }
       const file = recordPath(root, paths.changes, feature.id, 'tasks.md');
-      const batch = buildTasks(readFileSync(file, 'utf8'), config, feature.writes, limit);
-      for (const task of batch.ready) for (const target of task.targets) recordPath(root, target);
-      return batch;
+      return buildTasks(readFileSync(file, 'utf8'), config, feature.writes, limit, {
+        change: feature.id,
+        checkPath: (path) => recordPath(root, path),
+      });
     }
     const archived = new Set(directories(recordPath(root, paths.changes, 'archive'))
       .map((d) => d.replace(/^\d{4}-\d{2}-\d{2}-/, '')));
-    const active = new Set(directories(recordPath(root, paths.changes)).filter((d) => d !== 'archive' && valid(d)));
+    const active = new Set(directories(recordPath(root, paths.changes)).filter(validChange));
     const plan = features(tracks, name, { limit, claims, active, archived });
     if (claim) {
       const save = db.prepare('INSERT INTO claims VALUES (?,?)');

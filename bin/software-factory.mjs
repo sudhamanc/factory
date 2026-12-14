@@ -10,7 +10,7 @@ const HELP = `software-factory ${VERSION}: an OpenSpec-driven software factory f
 Setup
   init [--name <name>] [--preset fullstack|single] [--no-openspec] [--force]
                        Add the factory to the current project
-  sync [--check] [--force]
+  sync [--check] [--force] [--change <id>]
                        Regenerate .opencode/agents and commands from .factory/
   doctor               Check prerequisites and configuration
   standards [--before-brief]       Verify project documents and required skills offline
@@ -21,6 +21,8 @@ Daily use
   dashboard [--port 4711]          Mission control for this project
   board <command> …                Collaboration board (post, reply, threads, show, ack, fix, verify, close, reopen)
   log --change <id> …              Append a factory log entry; \`log check\` audits logs
+  handoff <run-uuid>               Validate one JSON report from stdin in the coordinator
+  evidence digest|check <change>   Hash the feature checkout or verify test and review evidence
   gate <operation> <run> …         Cooperative pause/resume/retry checkpoints
   telemetry check                  Verify Langfuse credentials and connectivity
 
@@ -96,7 +98,9 @@ Next steps
       const { sync } = await import('../src/cli/setup.mjs');
       const { root } = project();
       const check = flag(args, 'check');
-      const result = sync(root, { check, force: flag(args, 'force') });
+      const change = option(args, 'change');
+      if (flag(args, 'change') && !change) throw Error('Expected --change <id>');
+      const result = sync(root, { check, change, force: flag(args, 'force') });
       report(result, check);
       if (check && (result.created.length || result.written.length || result.removed.length)) process.exitCode = 1;
       if (result.conflicts.length) process.exitCode = 1;
@@ -131,6 +135,10 @@ Next steps
       return (await import('../src/cli/board.mjs')).main(args);
     case 'log':
       return (await import('../src/cli/log.mjs')).main(args);
+    case 'handoff':
+      return (await import('../src/cli/handoff.mjs')).main(args);
+    case 'evidence':
+      return (await import('../src/cli/handoff.mjs')).evidence(args);
     case 'gate':
       return (await import('../src/cli/gate.mjs')).main(args);
     case 'telemetry': {

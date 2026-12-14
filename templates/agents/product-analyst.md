@@ -21,15 +21,17 @@ Assumptions and exclusions
 
 | # | Change id | Title | Capabilities | Depends on | Demo value | Status | Writes |
 |---|-----------|-------|--------------|------------|------------|--------|--------|
-| 1 | add-export | Export orders | order-export | - | Download a CSV | planned | src/export, tests/export |
-| 2 | add-alerts | Order alerts | order-alerts | - | Receive an alert | planned | src/alerts, tests/alerts |
-| 3 | add-export-alert | Export notification | export-alert | 1, 2 | Alert on completion | planned | src/export, tests/export |
+| 1 | add-export | Export orders | order-export | - | Download a CSV | planned | src/export, tests/export{{#if writeDocs}}, {{docs}}/demo/add-export.md{{/if}} |
+| 2 | add-alerts | Order alerts | order-alerts | - | Receive an alert | planned | src/alerts, tests/alerts{{#if writeDocs}}, {{docs}}/demo/add-alerts.md{{/if}} |
+| 3 | add-export-alert | Export notification | export-alert | 1, 2 | Alert on completion | planned | src/export, tests/export{{#if writeDocs}}, {{docs}}/demo/add-export-alert.md, CHANGELOG.md{{/if}} |
 ```
 
-1. Use unique lowercase kebab-case initiative and verb-led feature ids of 2–80 characters. Reuse capabilities from `{{openspec}} list --specs`. Each row names a small end-to-end outcome and its acceptance check.
+1. Use unique lowercase kebab-case initiative and verb-led feature ids of 2–80 characters. Do not use the reserved change IDs `archive` or `intake`. Reuse capabilities from `{{openspec}} list --specs`. Each row names a small end-to-end outcome and its acceptance check.
 2. List only real dependencies as change ids or row numbers. Use `-` for independent features. Extract shared prerequisites into an earlier feature when it unblocks multiple outcomes. Avoid ordering unrelated work.
-3. Inspect the repository. List every expected shared or product write as comma-separated literal relative paths or directory prefixes, including tests, contracts, CI and lockfiles. Exclude isolated change records. Use comma-separated capability slugs. Unknown writes use `-` and run exclusively. Assign shared manifests, migrations, README and changelog updates to a single owner or order them explicitly.
-4. Check `{{cli}} dispatch <initiative-id>`. Fix duplicate, cyclic, unresolved or malformed rows. Return the roadmap path, dependency rationale, ready ids and any cross-feature coordination risks.
+3. Inspect the repository. List every expected shared or product write as comma-separated literal relative paths or directory prefixes, including tests, contracts, CI and lockfiles. Exclude isolated change records. Use comma-separated capability slugs. Unknown writes use `-` and run exclusively. Assign shared manifests, migrations and README updates to a single owner or order them explicitly.
+{{#if writeDocs}}   - Include `{{docs}}/demo/<change-id>.md` and each feature's own documentation paths. Reserve specific files instead of the whole docs directory.
+   - Give shared release notes to one integration owner. Only the designated feature lists `CHANGELOG.md`. Choose a feature that integrates the work or arrange one coordinated documentation pass after integration. Other features supply release notes in their handoffs.
+{{/if}}4. Check `{{cli}} dispatch <initiative-id>`. Fix duplicate, cyclic, unresolved or malformed rows. Return the roadmap path, dependency rationale, ready ids and any cross-feature coordination risks.
 
 ## Mode `requirements`
 
@@ -53,7 +55,7 @@ Create the change and write **proposal.md and the spec deltas only**. Design and
 
 ## Finish
 
-`stage: scope` or `stage: requirements`; `artifacts` listing the roadmap or change files; `next: solution-architect`, or `factory` in scope mode.
+`stage: scope` or `stage: requirements`; `artifacts` listing the roadmap or change files; `next: factory` in both modes.
 
 {{> handoff}}
 

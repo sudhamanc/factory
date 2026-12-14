@@ -54,8 +54,7 @@ export const DEFAULTS = {
       skills: [],
     },
   },
-  // Core roles. Projects may add writes, skills, checks or a description; the
-  // shared change-record paths are always granted where a role needs them.
+  // Report permissions are granted separately for one assigned feature.
   roles: {
     'product-analyst': { writes: [], skills: [] },
     'solution-architect': { writes: ['docs/adr/**', 'docs/architecture/**'], skills: [] },
@@ -89,7 +88,10 @@ const isObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
 export function merge(base, override) {
   if (!isObject(base) || !isObject(override)) return override === undefined ? base : override;
   const out = { ...base };
-  for (const [k, v] of Object.entries(override)) out[k] = merge(base[k], v);
+  for (const [k, v] of Object.entries(override)) {
+    if (k === '__proto__') throw Error('Invalid configuration key');
+    out[k] = merge(base[k], v);
+  }
   return out;
 }
 
@@ -111,23 +113,93 @@ export function loadConfig(root) {
   const config = merge(DEFAULTS, { ...raw, developers: undefined });
   config.developers = raw.developers ?? DEFAULTS.developers;
   validate(config);
+  config.roles = Object.fromEntries(
+    CORE_ROLES.map((id) => [id, { ...config.roles[id], writes: roleWrites(config, id) }]),
+  );
   return config;
 }
 
+// Rebase the built-in globs on the project's directories. Keep project-supplied
+// write scopes intact, including custom test and documentation layouts.
+export function roleWrites(config, id) {
+  if (Object.hasOwn(config.developers, id)) return config.developers[id].writes;
+  const writes = config.roles[id]?.writes || [];
+  if (writes !== DEFAULTS.roles[id]?.writes && JSON.stringify(writes) !== JSON.stringify(DEFAULTS.roles[id]?.writes))
+    return writes;
+  const { docs, contracts, tests } = config.paths;
+  return writes.map((glob) =>
+    glob.replace(/^docs\//, () => docs + '/')
+      .replace(/^contracts\//, () => contracts + '/')
+      .replace(/^(\*\*\/)?tests\//, (_, prefix = '') => prefix + tests + '/'),
+  );
+}
+
 const ID = /^[a-z][a-z0-9-]{1,40}$/;
+const RESERVED = new Set([
+  ...CORE_ROLES, 'factory', 'build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary', 'constructor',
+]);
+const singleLine = (v) => typeof v === 'string' && !!v.trim() && !/[\p{Cc}\u2028\u2029]/u.test(v);
+const strings = (v) => Array.isArray(v) && v.every(singleLine);
+const literalCommand = (v) => singleLine(v) && /^[a-zA-Z0-9_./@][a-zA-Z0-9_./@+-]*(?: [a-zA-Z0-9_./:@=+-]+)*$/.test(v);
+const relative = (v) =>
+  singleLine(v) && !/[\\:]/.test(v) && v.split('/').every((part) => part && part !== '.' && part !== '..');
+
+function validateRole(errors, key, spec, developer) {
+  if (!isObject(spec)) return errors.push(key + ': expected a role object');
+  if (!Array.isArray(spec.writes) || (developer && !spec.writes.length) || !spec.writes.every(relative))
+    errors.push(key + '.writes: list project-relative path globs');
+  if (spec.skills !== undefined && !strings(spec.skills)) errors.push(key + '.skills: expected an array of skill names');
+  if (spec.checks !== undefined && !strings(spec.checks)) errors.push(key + '.checks: expected an array of commands');
+  for (const field of ['title', 'description']) {
+    if (spec[field] !== undefined && !singleLine(spec[field])) errors.push(key + '.' + field + ': expected one line of text');
+  }
+  if (spec.color !== undefined && (typeof spec.color !== 'string' || !/^#[a-fA-F0-9]{6}$/.test(spec.color)))
+    errors.push(key + '.color: expected a six-digit hex color such as #16a34a');
+}
+
+// Exact, non-interpolated commands. A mandatory final target argument prevents
+// an approval for one environment being reused for a different environment.
+function validateDeployment(errors, spec) {
+  const { target, deploy, teardown } = spec || {};
+  if (typeof target !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(target))
+    errors.push('deployment.target: declare one environment name');
+  for (const field of ['deploy', 'teardown']) {
+    const command = spec?.[field];
+    if (
+      !literalCommand(command) || !command.includes(' ') ||
+      command.split(' ').at(-1).replace(/^--[\w-]+=/, '') !== target
+    )
+      errors.push('deployment.' + field + ': provide a literal command ending in the declared target');
+  }
+  if (deploy === teardown) errors.push('deployment: deploy and teardown commands must differ');
+}
+
 export function validate(config) {
   const errors = [];
-  for (const id of Object.keys(config.developers)) {
+  if (!isObject(config.developers) || !Object.keys(config.developers).length)
+    errors.push('developers: configure at least one developer role');
+  for (const [id, d] of Object.entries(config.developers || {})) {
     if (!ID.test(id)) errors.push(`developers.${id}: role ids are lowercase kebab-case`);
-    if (CORE_ROLES.includes(id) || id === 'factory') errors.push(`developers.${id}: reserved role id`);
-    const d = config.developers[id];
-    if (!Array.isArray(d.writes) || !d.writes.length)
-      errors.push(`developers.${id}.writes: list at least one path glob`);
+    if (RESERVED.has(id)) errors.push(`developers.${id}: reserved role id`);
+    validateRole(errors, 'developers.' + id, d, true);
   }
-  for (const [k, v] of Object.entries(config.paths))
-    if (typeof v !== 'string' || v.startsWith('/') || v.includes('..'))
-      errors.push(`paths.${k}: use a relative path inside the project`);
-  if (!Object.keys(config.developers).length) errors.push('developers: configure at least one developer role');
+  if (!isObject(config.roles)) errors.push('roles: expected a core role map');
+  for (const [id, role] of Object.entries(config.roles || {})) {
+    if (!CORE_ROLES.includes(id)) errors.push('roles.' + id + ': unknown core role');
+    validateRole(errors, 'roles.' + id, role, false);
+    if (['security-reviewer', 'code-reviewer'].includes(id) && role?.writes?.length)
+      errors.push('roles.' + id + '.writes: reviewers may edit only assigned reports');
+  }
+  for (const key of Object.keys(DEFAULTS.paths)) {
+    const dir = config.paths?.[key];
+    if (!relative(dir) || !/^[a-zA-Z0-9_.@][a-zA-Z0-9_.@+/-]*$/.test(dir))
+      errors.push('paths.' + key + ': use a literal relative directory inside the project');
+  }
+  for (const key of Object.keys(DEFAULTS.stages))
+    if (typeof config.stages?.[key] !== 'boolean') errors.push('stages.' + key + ': expected a boolean');
+  if (config.stages?.deploy || config.deployment !== undefined) validateDeployment(errors, config.deployment);
+  if (!strings(config.approvals) || !strings(config.deny)) errors.push('approvals and deny must be lists of commands');
+  if (!literalCommand(config.cli)) errors.push('cli: expected a literal command');
   const source = config.telemetry?.langfuse?.credentials?.source;
   if (!['env', 'aws-secrets-manager'].includes(source))
     errors.push('telemetry.langfuse.credentials.source: env or aws-secrets-manager');

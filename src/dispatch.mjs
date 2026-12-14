@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { roleWrites } from './config.mjs';
 import { dependencies } from './dashboard/plan.mjs';
 
 // Claims are literal repository paths. Prefixes also cover descendants.
@@ -97,52 +98,84 @@ export function verifyFiles(feature, config, files) {
   }
 }
 
-// The first incomplete group is a barrier unless consecutive groups opt into
-// parallel execution. Only a single coordinator writes the shared checkboxes.
-export function buildTasks(text, config, writes, limit = 4) {
-  if (!Number.isInteger(limit) || limit < 1 || limit > 16) throw Error('Expected --limit 1 through 16');
-  const scope = writes && writes !== '-' ? keys(paths(writes)) : null;
-  const seen = new Set(), groups = [];
-  let group;
+// Validate the complete plan before selecting a batch. Later stages and checked
+// tasks must be safe even when the current batch is full or a group is blocked.
+export function validateTasks(text, config, writes, { change, checkPath } = {}) {
+  const scope = writes && writes !== '-' ? paths(writes) : null;
+  const { changes, board, roadmaps, state, docs } = config.paths;
+  const reserved = keys([
+    changes, posix.join(posix.dirname(changes), 'specs'), posix.join(docs, 'architecture/brief.md'), board, roadmaps, state,
+  ]);
+  const seen = new Set();
+  const groups = [];
+  let group, releaseOwner;
   for (const line of text.split(/\r?\n/)) {
     const heading = /^##\s+(\d+)\.\s+(.+)$/.exec(line);
     if (heading) {
       const title = heading[2];
-      group = { number: heading[1], parallel: /\(parallel\)\s*$/i.test(title), deploy: /^deploy\b/i.test(title), tasks: [] };
+      group = {
+        number: heading[1],
+        parallel: /\(parallel\)\s*$/i.test(title),
+        deploy: /^deploy(?:ment)?\b/i.test(title),
+        tasks: [],
+      };
       groups.push(group);
-    }
+    } else if (/^##\s/.test(line)) group = undefined;
     if (!/^\s*[-*]\s+\[[ xX]\]/.test(line)) continue;
     const match = /^- \[([ xX])\] (\d+\.\d+) \[([a-z][a-z0-9-]*)\]\s+(.+)$/.exec(line);
     if (!match || !group || !match[2].startsWith(group.number + '.')) throw Error('Malformed or ungrouped task');
     const [, checked, id, owner, body] = match;
     if (seen.has(id)) throw Error('Duplicate task ' + id);
     seen.add(id);
-    if (!group.deploy && (owner === 'test-engineer' || (owner === 'tech-writer' && config.stages.docs))) continue;
-    const role = owner === 'devops-engineer' ? config.roles[owner] : Object.hasOwn(config.developers, owner) && config.developers[owner];
-    if (!role) throw Error('Unknown build owner for ' + id);
+    let stage = 'build';
     if (group.deploy) {
       if (!config.stages.deploy || owner !== 'devops-engineer') throw Error('Unexpected deployment task ' + id);
-      continue;
-    }
+      stage = 'deploy';
+    } else if (owner === 'test-engineer') stage = 'test';
+    else if (owner === 'tech-writer' && config.stages.docs) stage = 'docs';
+    else if (owner !== 'devops-engineer' && !Object.hasOwn(config.developers, owner))
+      throw Error('Unknown or disabled task owner for ' + id);
+
     const files = /^\[files: ([^\]]+)\]\s+.+/.exec(body);
     if (!files || !/\bverify:\s*\S/.test(body)) throw Error('Missing files or verification for ' + id);
     const targets = paths(files[1]);
+    const globs = roleWrites(config, owner);
     for (const file of targets) {
-      if (!role.writes.some((glob) => posix.matchesGlob(file, glob))) throw Error('Outside ' + owner + ' scope for ' + id);
-      if (scope && !scope.some((s) => within(file.toLowerCase(), s))) throw Error('Outside feature scope for ' + id);
+      checkPath?.(file);
+      // Isolated reports belong to one role and change. Never let an overly
+      // broad project glob grant access to the coordinator or peer reports.
+      const report = stage === 'test' || stage === 'deploy';
+      if (change && report && file === posix.join(changes, change, 'factory', stage + '-report.md')) continue;
+      if (reserved.some((dir) => within(file.toLowerCase(), dir))) throw Error('Reserved record path for ' + id);
+      if (/\.(?:key|pem)$|(?:^|\/)(?:id_rsa|id_ed25519)$/i.test(file)) throw Error('Protected path for ' + id);
+      if (!globs.some((glob) => posix.matchesGlob(file, glob))) throw Error('Outside ' + owner + ' scope for ' + id);
+      if (scope && !scope.some((s) => within(file, s))) throw Error('Outside feature scope for ' + id);
+      if (file.toLowerCase() === 'changelog.md') {
+        if (stage !== 'docs' || !scope || releaseOwner) throw Error('Reserve CHANGELOG.md for one integration writer');
+        releaseOwner = id;
+      }
     }
-    if (checked === ' ') group.tasks.push({ id, owner, targets });
+    group.tasks.push({ id, owner, targets, stage, done: checked !== ' ' });
   }
   if (!seen.size) throw Error('No tasks found');
+  return groups;
+}
+
+// The first incomplete group is a barrier unless consecutive groups opt into
+// parallel execution. Only a single coordinator writes the shared checkboxes.
+export function buildTasks(text, config, writes, limit = 4, options) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 16) throw Error('Expected --limit 1 through 16');
+  const groups = validateTasks(text, config, writes, options);
   const ready = [], deferred = [];
   let first;
   for (const g of groups) {
-    if (!g.tasks.length) continue;
+    const build = g.tasks.filter((t) => t.stage === 'build' && !t.done);
+    if (!build.length) continue;
     first ||= g;
     if (g !== first && !(g.parallel && first.parallel)) break;
-    for (const task of g.tasks) {
-      if (ready.length >= limit || ready.some((t) => overlaps(keys(t.targets), keys(task.targets)))) deferred.push(task.id);
-      else ready.push(task);
+    for (const { id, owner, targets } of build) {
+      if (ready.length >= limit || ready.some((t) => overlaps(keys(t.targets), keys(targets)))) deferred.push(id);
+      else ready.push({ id, owner, targets });
     }
   }
   return { ready, deferred };

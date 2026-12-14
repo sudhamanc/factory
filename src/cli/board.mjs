@@ -10,10 +10,10 @@
  * Storage: <paths.board>/m-NNNN.json (default .factory/board/messages), one file per message.
  *
  * Usage:
- *   software-factory board post   --author <agent> --kind <kind> --subject <s> [--body <b> | --body-file <f>] [--thread <id>] [--refs <a,b>] [--to <agent[,agent]>] [--change <id>] [--stage <stage>] [--severity <sev>] [--owner <agent>]
+ *   software-factory board post   --author <agent> --kind <kind> --subject <s> [--body <b> | --body-file <f>] [--thread <id>] [--refs <a,b>] [--to <agent[,agent]>] [--change <id> [--run <recipient-run>] [--assignment <id>]] [--stage <stage>] [--severity <sev>] [--owner <agent>]
  *   software-factory board reply  --id <root-id> --author <agent> [--kind <kind>] [--body <b> | --body-file <f>] [--to <agent[,agent]>]
- *   software-factory board list   [--kind <kind>] [--thread <id>] [--open] [--status <s>] [--change <id>] [--limit <n>] [--json]
- *   software-factory board threads [--open] [--to <agent>] [--json]
+ *   software-factory board list   [--kind <kind>] [--thread <id>] [--open] [--status <s>] [--change <id> [--run <run>] [--assignment <id>]] [--limit <n>] [--json]
+ *   software-factory board threads [--open] [--to <agent>] [--change <id> [--run <run>] [--assignment <id>]] [--json]
  *   software-factory board show   <id> [--json]
  *   software-factory board ack    <id> --by <agent>            # open -> acked (addressee acknowledges)
  *   software-factory board fix    <id> --by <agent>            # -> fixed (owner posts the fix)
@@ -33,6 +33,7 @@ import { readdir, readFile, writeFile, mkdir, open } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { project } from '../config.mjs';
+import { validChange, validRun } from '../identity.mjs';
 import { recordPath, reserveMessageId } from './records.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -41,7 +42,7 @@ let ROOT, CONFIG, MSG_DIR;
 const execFileP = promisify(execFile);
 
 const USAGE =
-  'Usage:\n  software-factory board post   --author <agent> --kind <kind> --subject <s> [--body <b> | --body-file <f>] [--thread <id>] [--refs <a,b>] [--to <agent[,agent]>] [--change <id>] [--stage <stage>] [--severity <sev>] [--owner <agent>]\n  software-factory board reply  --id <root-id> --author <agent> [--kind <kind>] [--body <b> | --body-file <f>] [--to <agent[,agent]>]\n  software-factory board list   [--kind <kind>] [--thread <id>] [--open] [--status <s>] [--change <id>] [--limit <n>] [--json]\n  software-factory board threads [--open] [--to <agent>] [--json]\n  software-factory board show   <id> [--json]\n  software-factory board ack    <id> --by <agent>            # open -> acked (addressee acknowledges)\n  software-factory board fix    <id> --by <agent>            # -> fixed (owner posts the fix)\n  software-factory board verify <id> --by <agent>            # fixed -> verified (RAISER confirms)\n  software-factory board close  <id> --by <agent> [--force]  # verified -> closed (RAISER closes; --force = factory arbitration)\n  software-factory board reopen <id> --by <agent>            # -> open\n  software-factory board resolve <id> [--by <agent>]         # legacy alias for close (permissive)\n\nKinds: message | question | challenge | red-flag | answer | decision | status | review-request\nLifecycle (question, challenge, red-flag, review-request): open -> acked -> fixed -> verified -> closed; the raiser verifies and closes.';
+  'Usage:\n  software-factory board post   --author <agent> --kind <kind> --subject <s> [--body <b> | --body-file <f>] [--thread <id>] [--refs <a,b>] [--to <agent[,agent]>] [--change <id> [--run <recipient-run>] [--assignment <id>]] [--stage <stage>] [--severity <sev>] [--owner <agent>]\n  software-factory board reply  --id <root-id> --author <agent> [--kind <kind>] [--body <b> | --body-file <f>] [--to <agent[,agent]>]\n  software-factory board list   [--kind <kind>] [--thread <id>] [--open] [--status <s>] [--change <id> [--run <run>] [--assignment <id>]] [--limit <n>] [--json]\n  software-factory board threads [--open] [--to <agent>] [--change <id> [--run <run>] [--assignment <id>]] [--json]\n  software-factory board show   <id> [--json]\n  software-factory board ack    <id> --by <agent>            # open -> acked (addressee acknowledges)\n  software-factory board fix    <id> --by <agent>            # -> fixed (owner posts the fix)\n  software-factory board verify <id> --by <agent>            # fixed -> verified (RAISER confirms)\n  software-factory board close  <id> --by <agent> [--force]  # verified -> closed (RAISER closes; --force = factory arbitration)\n  software-factory board reopen <id> --by <agent>            # -> open\n  software-factory board resolve <id> [--by <agent>]         # legacy alias for close (permissive)\n\nKinds: message | question | challenge | red-flag | answer | decision | status | review-request\nLifecycle (question, challenge, red-flag, review-request): open -> acked -> fixed -> verified -> closed; the raiser verifies and closes.';
 
 const KINDS = ['message', 'question', 'challenge', 'red-flag', 'answer', 'decision', 'status', 'review-request'];
 const KIND_ICON = {
@@ -220,6 +221,48 @@ function addressedTo(m, agent) {
   return !!sm && sm[1] === agent;
 }
 
+// Scope describes the intended recipient. A reply inherits the root's routing
+// even if the director explicitly forwards the thread to a different session.
+export function boardScope(args, parent) {
+  const { change, run, assignment } = args;
+  const fields = { change: change ?? null, run: run ?? null, assignment: assignment ?? null };
+  if (parent) {
+    for (const key of Object.keys(fields)) {
+      if (fields[key] !== null && fields[key] !== parent[key]) throw Error('Cannot reroute a board thread');
+      fields[key] = parent[key] ?? null;
+    }
+  }
+  for (const [key, id] of Object.entries(fields)) {
+    if (id === null) continue;
+    const valid = key === 'change' ? id === 'intake' || validChange(id)
+      : key === 'run' ? validRun(id) : typeof id === 'string' && /^[a-z0-9][a-z0-9._-]{0,119}$/i.test(id);
+    if (!valid) throw Error('Invalid --' + key);
+  }
+  if ((fields.run || fields.assignment) && !fields.change) throw Error('A scoped board request requires --change');
+  return fields;
+}
+
+function inScope(message, scope) {
+  return (!scope.change || message.change === scope.change) &&
+    (!scope.run || message.run === scope.run) &&
+    (!scope.assignment || message.assignment === scope.assignment);
+}
+
+export function threadRows(messages, args) {
+  const scope = boardScope(args);
+  const agent = args.to && args.to !== true ? String(args.to).replace(/^@/, '') : null;
+  const counts = new Map(), open = new Set(), addressed = new Set();
+  for (const m of messages) {
+    const id = m.thread || m.id;
+    if (m.thread) counts.set(id, (counts.get(id) || 0) + 1);
+    if (!m.resolved && isActionable(m) && statusOf(m) !== 'closed') open.add(id);
+    if (agent && (addressedTo(m, agent) || m.owner === agent)) addressed.add(id);
+  }
+  return messages
+    .filter((m) => !m.thread && inScope(m, scope) && (!args.open || open.has(m.id)) && (!agent || addressed.has(m.id)))
+    .map((m) => ({ ...m, status: statusOf(m), replies: counts.get(m.id) || 0, open: open.has(m.id) }));
+}
+
 function readBody(args) {
   if (args.stdin) return readFileSync(0, 'utf8');
   if (args['body-file']) {
@@ -239,6 +282,8 @@ function printMessage(m, { full = false } = {}) {
   if (m.refs?.length) console.log(`   refs: ${m.refs.join(', ')}`);
   const meta = [];
   if (m.change) meta.push(`change=${m.change}`);
+  if (m.run) meta.push(`run=${m.run}`);
+  if (m.assignment) meta.push(`assignment=${m.assignment}`);
   if (m.stage) meta.push(`stage=${m.stage}`);
   if (m.severity) meta.push(`severity=${m.severity}`);
   if (m.owner) meta.push(`owner=${m.owner}`);
@@ -268,11 +313,13 @@ export async function main(argv = process.argv.slice(2)) {
       if (!KINDS.includes(kind)) fail(`--kind must be one of ${KINDS.join(', ')}`);
       if (!args.author) fail('--author is required');
       if (!args.subject) fail('--subject is required');
+      const parent = args.thread ? rootOf(msgs, args.thread) : null;
+      if (args.thread && !parent) fail('unknown thread');
       const msg = {
         ts: new Date().toISOString(),
         author: args.author,
         kind,
-        thread: args.thread ? resolveThread(msgs, args.thread) : null,
+        thread: parent?.id ?? null,
         subject: args.subject,
         body: readBody(args),
         refs: args.refs
@@ -282,7 +329,7 @@ export async function main(argv = process.argv.slice(2)) {
               .filter(Boolean)
           : [],
         to: parseTo(args, args.subject),
-        change: args.change && args.change !== true ? String(args.change) : null,
+        ...boardScope(args, parent),
         stage: args.stage && args.stage !== true ? String(args.stage) : null,
         severity: args.severity && args.severity !== true ? String(args.severity) : null,
         owner: args.owner && args.owner !== true ? String(args.owner) : null,
@@ -297,13 +344,14 @@ export async function main(argv = process.argv.slice(2)) {
     case 'reply': {
       if (!args.id) fail('--id <root-or-message-id> is required');
       if (!args.author) fail('--author is required');
-      const root = resolveThread(msgs, args.id);
+      const root = rootOf(msgs, args.id);
       if (!root) fail(`unknown message ${args.id}`);
       const msg = {
         ts: new Date().toISOString(),
         author: args.author,
         kind: args.kind ?? 'answer',
-        thread: root,
+        thread: root.id,
+        ...boardScope(args, root),
         subject: null,
         body: readBody(args),
         refs: [],
@@ -314,7 +362,7 @@ export async function main(argv = process.argv.slice(2)) {
       };
       if (!msg.body) fail('a reply needs --body or --body-file');
       const saved = await saveMessageUnique(msg);
-      console.log(`replied ${saved.id} in thread ${root}`);
+      console.log(`replied ${saved.id} in thread ${root.id}`);
       break;
     }
     case 'list': {
@@ -325,7 +373,8 @@ export async function main(argv = process.argv.slice(2)) {
         out = out.filter((m) => m.id === root || m.thread === root);
       }
       if (args.status) out = out.filter((m) => statusOf(m) === args.status);
-      if (args.change) out = out.filter((m) => m.change === args.change);
+      const scope = boardScope(args);
+      out = out.filter((m) => inScope(m, scope));
       if (args.open) out = out.filter((m) => !m.resolved && statusOf(m) !== 'closed' && statusOf(m) !== 'n/a');
       if (args.to && args.to !== true) out = out.filter((m) => addressedTo(m, String(args.to).replace(/^@/, '')));
       const limit = Number.parseInt(args.limit ?? '50', 10);
@@ -339,43 +388,15 @@ export async function main(argv = process.argv.slice(2)) {
       break;
     }
     case 'threads': {
-      const roots = msgs.filter((m) => !m.thread);
-      const counts = new Map();
-      const openByRoot = new Map();
-      for (const m of msgs) {
-        if (!m.thread) continue;
-        counts.set(m.thread, (counts.get(m.thread) ?? 0) + 1);
-        if (!m.resolved && isActionable(m) && statusOf(m) !== 'closed') {
-          openByRoot.set(m.thread, true);
-        }
-      }
-      let out = roots;
-      if (args.open)
-        out = out.filter((m) => openByRoot.has(m.id) || (!m.resolved && isActionable(m) && statusOf(m) !== 'closed'));
-      if (args.to && args.to !== true) {
-        const agent = String(args.to).replace(/^@/, '');
-        out = out.filter((m) => addressedTo(m, agent) || msgs.some((r) => r.thread === m.id && addressedTo(r, agent)));
-      }
+      const out = threadRows(msgs, args);
       if (args.json) {
-        console.log(
-          JSON.stringify(
-            out.map((m) => ({
-              ...m,
-              status: statusOf(m),
-              replies: counts.get(m.id) ?? 0,
-              open: openByRoot.has(m.id) || (!m.resolved && isActionable(m) && statusOf(m) !== 'closed'),
-            })),
-            null,
-            2,
-          ),
-        );
+        console.log(JSON.stringify(out, null, 2));
         break;
       }
       if (!out.length) console.log('(no threads)');
       for (const m of out) {
-        const open = openByRoot.has(m.id) || (!m.resolved && isActionable(m) && statusOf(m) !== 'closed');
         printMessage(m);
-        console.log(`   ↳ ${counts.get(m.id) ?? 0} replies${open ? '  · OPEN' : ''}`);
+        console.log(`   ↳ ${m.replies} replies${m.open ? '  · OPEN' : ''}`);
       }
       break;
     }

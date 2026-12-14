@@ -1,0 +1,145 @@
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { validChange } from './identity.mjs';
+import { recordPath, transaction } from './cli/records.mjs';
+
+export const reports = new Map([
+  ['test', ['test-engineer', 'test-report.md']],
+  ['review-code', ['code-reviewer', 'review-code.md']],
+  ['review-security', ['security-reviewer', 'review-security.md']],
+]);
+
+export function checkChange(id) {
+  if (!validChange(id) && id !== 'intake')
+    throw Error('Invalid change identifier');
+}
+
+function hashFile(file, buffer) {
+  const hash = createHash('sha256');
+  const fd = openSync(file, 'r');
+  try {
+    let size;
+    while ((size = readSync(fd, buffer))) hash.update(buffer.subarray(0, size));
+    return hash.digest('hex');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// Hash working files, including untracked tests. Git's index alone misses
+// uncommitted fixes. Exclude movable OpenSpec records and generated state.
+export function implementationDigest(root, config) {
+  const { changes, board, state } = config.paths;
+  const ignored = [changes, posix.join(posix.dirname(changes), 'specs'), board, state, '.opencode/agents'];
+  const skip = (f) => ignored.some((dir) => f === dir || f.startsWith(dir + '/'));
+  const files = new Set();
+  if (existsSync(join(root, '.git'))) {
+    const names = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
+      cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    for (const file of names.split('\0')) if (file && !skip(file)) files.add(file);
+  } else {
+    const walk = (dir) => {
+      for (const item of readdirSync(join(root, dir), { withFileTypes: true })) {
+        const file = posix.join(dir, item.name);
+        if (skip(file) || ['node_modules', '.git'].includes(item.name)) continue;
+        if (item.isDirectory()) walk(file);
+        else files.add(file);
+      }
+    };
+    walk('');
+  }
+  const hash = createHash('sha256');
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  for (const name of [...files].sort()) {
+    if (/(^|\/)(\.env(?:\..*)?|\.npmrc|\.netrc|id_rsa|id_ed25519|[^/]+\.(pem|key|p12|pfx))$/i.test(name)) {
+      if (/\.env\.(example|sample|template)$/i.test(name)) continue;
+      throw Error('Sensitive path in implementation. Exclude secrets before verification.');
+    }
+    const file = recordPath(root, name);
+    const info = lstatSync(file, { throwIfNoEntry: false });
+    if (!info) continue; // tracked deletion
+    if (!info.isFile()) throw Error('Cannot verify non-regular implementation path');
+    hash.update(JSON.stringify([name, info.mode & 0o111, hashFile(file, buffer)]));
+  }
+  return hash.digest('hex');
+}
+
+function reportHash(root, config, change, name) {
+  const dir = recordPath(root, config.paths.changes, change);
+  let base = dir;
+  if (!existsSync(dir)) {
+    const archive = recordPath(root, config.paths.changes, 'archive');
+    const matches = existsSync(archive)
+      ? readdirSync(archive).filter((d) => d.replace(/^\d{4}-\d{2}-\d{2}-/, '') === change)
+      : [];
+    if (matches.length !== 1) throw Error('Expected one archive for this change');
+    base = recordPath(archive, matches[0]);
+  }
+  const file = recordPath(base, 'factory', name);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile() || !stat.size) throw Error('Missing report ' + name);
+  return hashFile(file, Buffer.allocUnsafe(16384));
+}
+
+const ledger = (root, config, change) => recordPath(root, config.paths.state, 'evidence-' + change + '.sqlite');
+const latest = (db, stage) => db.prepare('SELECT * FROM results WHERE stage=? ORDER BY rowid DESC LIMIT 1').get(stage);
+
+function requireResult(db, root, config, id, stage, digest, testRun) {
+  const result = latest(db, stage);
+  if (!result || result.status !== 'PASS' || result.digest !== digest || (testRun && result.testRun !== testRun))
+    throw Error('Missing or stale ' + stage + ' evidence. Retest and repeat both reviews.');
+  if (result.report !== reportHash(root, config, id, reports.get(stage)[1]))
+    throw Error('Changed ' + stage + ' report. Verify again.');
+  return result.key;
+}
+
+// A new test attempt invalidates both earlier reviews, even when code is
+// unchanged. Persist only identifiers and hashes, never raw report content.
+export function recordResult(root, config, result) {
+  const { change, stage, status, run, attempt, agent } = result;
+  checkChange(change);
+  const role = reports.get(stage);
+  const pass = status === 'PASS';
+  let digest = null, report = null;
+  if (role) {
+    if (agent !== role[0]) throw Error('Wrong evidence owner');
+    if (pass) {
+      digest = implementationDigest(root, config);
+      if (result.digest !== digest) throw Error('Implementation changed before handoff');
+      report = reportHash(root, config, change, role[1]);
+    }
+  }
+  mkdirSync(recordPath(root, config.paths.state), { recursive: true, mode: 0o700 });
+  return transaction(ledger(root, config, change), (db) => {
+    db.exec('CREATE TABLE IF NOT EXISTS results (key TEXT PRIMARY KEY, stage TEXT, status TEXT, digest TEXT, report TEXT, testRun TEXT)');
+    const key = run + ':' + attempt;
+    if (db.prepare('SELECT 1 FROM results WHERE key=?').get(key)) throw Error('Duplicate handoff');
+    let testRun = null;
+    if (pass && role && stage !== 'test') {
+      testRun = requireResult(db, root, config, change, 'test', digest);
+      if (testRun !== result.testRun) throw Error('Review must reference the current test run');
+    }
+    db.prepare('INSERT INTO results VALUES (?,?,?,?,?,?)').run(key, stage, status, digest, report, testRun);
+    return { key, change, stage, status, digest };
+  });
+}
+
+export function requireEvidence(root, config, change) {
+  checkChange(change);
+  const file = ledger(root, config, change);
+  if (!existsSync(file)) throw Error('No test or review evidence for this change');
+  const digest = implementationDigest(root, config);
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout=2500; BEGIN');
+    const testRun = requireResult(db, root, config, change, 'test', digest);
+    for (const stage of ['review-code', 'review-security']) requireResult(db, root, config, change, stage, digest, testRun);
+    return { change, digest, testRun };
+  } finally {
+    db.close();
+  }
+}

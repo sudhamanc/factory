@@ -1,0 +1,27 @@
+# Factory agent definition review
+
+All eight findings from the [baseline review](https://github.com/sudhamanc/factory/tree/7cffc003ee64bea0bed52439c930e2c69d2d55b0) have implementation changes and regression coverage. The [README](../README.md#feature-permissions-and-review-evidence) describes the operator workflow.
+
+## Controls and tests
+
+| Finding | Implemented behavior | Regression coverage |
+|---|---|---|
+| 1. Deployment approval | [Configuration](../docs/configuration.md#deployment-policy) defaults to deployment off. Enabling it requires distinct deploy and teardown commands bound to a target. Each exact command requires separate approval for DevOps. | [Generated permission decisions](../test/agent-permissions.test.mjs) |
+| 2. Report ownership | [Scoped permissions](../src/render.mjs) grant each reviewer its own report in the assigned change. The director owns logging. [Handoff checks](../src/cli/handoff.mjs) reject reported edits to another feature or another role’s report. | [Permissions](../test/agent-permissions.test.mjs) and [handoffs](../test/review-evidence.test.mjs) |
+| 3. Stale approvals | [Evidence checks](../src/evidence.mjs) bind tests and both reviews to one implementation digest, the latest test receipt and individual report hashes. Changed code requires fresh testing and both reviews. | [Retests, changed reports and archived records](../test/review-evidence.test.mjs) |
+| 4. Late scope failures | The [plan validator](../src/dispatch.mjs) checks every task before selecting a build batch, including later stages and completed tasks. Assign one writer to shared release notes. | [Plan and path checks](../test/plan-scope.test.mjs) |
+| 5. Concurrent assignments | The [handoff](../templates/partials/handoff.md) echoes the run UUID, attempt, change, stage, agent and assigned IDs. [Board threads](../src/cli/board.mjs) can target a recipient run and assignment. | [Run and thread isolation](../test/run-identity.test.mjs) |
+| 6. Advisory findings | [Reviewers](../templates/agents/security-reviewer.md) record minor findings and nits as advisory messages. A major or blocking finding prevents PASS and requires a verified fix. | [Verdict checks](../test/review-evidence.test.mjs) |
+| 7. Role configuration | [Validation](../src/config.mjs) checks metadata and reserved names. The renderer quotes dynamic frontmatter and derives built-in write scopes from project paths. | [Custom layouts and metadata](../test/agent-permissions.test.mjs) |
+| 8. Identifier limits | [Feature IDs](../src/identity.mjs) support 2–80 characters. The director uses a separate UUID for each run and reserves `intake` for the brief and scope. The [trace plugin](../plugin/handoff.ts) accepts the same 80-character maximum and preserves older trace labels. | [Long IDs and retry limits](../test/run-identity.test.mjs) |
+
+## Updating an existing project
+
+1. Keep deployment disabled until the project has reviewed both target-specific commands. Check existing tasks for an owner, a literal `[files: ...]` list and a `verify:` condition.
+2. Run `software-factory sync` in the coordinator. Start a fresh OpenCode session. Run `software-factory sync --change <id>` on the corresponding `change/<id>` branch before opening its feature session.
+3. Start new runs with UUIDs. Revalidate any work in progress using [structured handoffs](how-it-works.md#handoffs). Old Markdown reports alone cannot satisfy the new evidence check.
+4. Before staging, restore neutral prompts with `software-factory sync`. Verify `software-factory sync --check` and `software-factory evidence check <id>` in the feature checkout. Keep the local evidence ledger out of Git.
+
+## Verification boundary
+
+The permission tests evaluate generated rules using inert commands. Confirm both approval prompts and the effect of declining them in the installed OpenCode version before enabling deployment. OpenCode rules govern its tools. A separate process with filesystem access can still change files. The director must compare actual diffs with the assignment, inspect test results and require repository checks before integration.

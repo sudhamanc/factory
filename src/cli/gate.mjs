@@ -1,28 +1,31 @@
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { gate, checkpoint } from '../dashboard/control.mjs';
+import { validChange, validRun } from '../identity.mjs';
 import { project } from '../config.mjs';
 
 const ERRORS = {
   invalid:
-    'Invalid arguments: run, change, stage and agent must match ^[a-z0-9][a-z0-9_-]{0,119}$ (use "intake" as the change before a change id exists)',
+    'Invalid arguments. Use a UUID run, a change up to 80 characters (or intake), stage and agent up to 64, and comma-separated assigned IDs or n/a.',
   conflict:
     'Conflicting transition: the run already exists, or the requested transition is not allowed in its current state. Run `checkpoint <run>` to read it.',
-  missing: 'Unknown run id. Start it first with `start <run> <change> <stage> <agent>`.',
+  missing: 'Unknown run id. Start it first with `start <run> <change> <stage> <agent> [assigned]`.',
 };
 
-const USAGE = `usage: software-factory gate <operation> <run> [change stage agent]
-operations: start <run> <change> <stage> <agent> | watch <run> | wait <run> | checkpoint <run>
+const USAGE = `usage: software-factory gate <operation> <run> [change stage agent assigned]
+operations: start <run> <change> <stage> <agent> [assigned] | watch <run> | wait <run> | checkpoint <run>
             failed <run> | dispatched <run> <dispatch-uuid> | complete <run>`;
 
-export async function main([op, run, change, stage, agent]) {
+export async function main([op, run, change, stage, agent, assigned, ...extra]) {
   if (!op || !run) {
     console.log(USAGE);
     return;
   }
   const { root, config } = project(process.cwd());
-  const g = gate(join(root, config.paths.state));
+  const g = gate(join(root, config.paths.state), config.loops);
   try {
+    if (op === 'start' && (extra.length || !validRun(run) || (change !== 'intake' && !validChange(change))))
+      throw Error('invalid');
     if (op === 'watch') {
       // Bounded lease: a lost factory session cannot advertise availability forever.
       const deadline = Date.now() + 15 * 60000;
@@ -37,7 +40,7 @@ export async function main([op, run, change, stage, agent]) {
         ? await checkpoint(g, run)
         : op === 'watch'
           ? { run, watch: 'ended' }
-          : g.signal(run, op, { change, stage, agent, id: change });
+          : g.signal(run, op, { change, stage, agent, assigned, id: change });
     console.log(JSON.stringify(result));
   } catch (e) {
     const message = ERRORS[e.message];

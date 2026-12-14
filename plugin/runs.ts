@@ -263,7 +263,13 @@ export class FactoryRunTracer {
       name,
       asType: "agent",
       input: event.handoffText !== undefined ? this.truncate(event.handoffText) : undefined,
-      metadata: { change: handoff.change, stage: handoff.stage, role, sessionID: event.sessionID },
+      metadata: {
+        change: handoff.change,
+        stage: handoff.stage,
+        role,
+        sessionID: event.sessionID,
+        ...(handoff.run ? { run: handoff.run } : {}),
+      },
     });
     this.sessions.set(event.sessionID, {
       sessionID: event.sessionID,

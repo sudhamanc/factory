@@ -1,26 +1,30 @@
 ## Handoff protocol
 
-The factory hands you work with a `FACTORY HANDOFF` message (change id, stage, goal, inputs, exit criteria). You never ask the human directly: put blocking questions in a `BLOCKED` handoff. Never edit outside your write scope; your permissions enforce it.
+Return exactly one fenced JSON object as the final block. Use the values from the FACTORY HANDOFF. Copy the run UUID, attempt number, assigned string, change and stage exactly. Use `intake` for scope and brief. Always return arrays, even when empty.
 
-End your **final message** with exactly one fenced block:
-
-```handoff
-status: PASS | CHANGES_REQUESTED | FAIL | BLOCKED
-change: <change-id>
-stage: <brief|scope|requirements|hld|lld|threat-model|plan|build|test|review-code|review-security|docs|deploy>
-agent: <your agent id>
-summary: <2-4 sentences>
-artifacts:
-  - <path>
-issues:            # empty list when none
-  - id: <stage>-<n>
-    severity: blocker | major | minor
-    owner: <agent id that must act>
-    detail: <what is wrong and where>
-questions:         # only with BLOCKED: what the human must decide
-  - <question>
-next: <recommended next agent id or "factory">
+```json
+{
+  "run": "<run-uuid>",
+  "attempt": 1,
+  "assigned": "<comma-separated IDs or n/a>",
+  "change": "<change-id>",
+  "stage": "<stage>",
+  "agent": "{{role}}",
+  "status": "PASS",
+  "summary": "<result and remaining risk>",
+  "changed": [],
+  "artifacts": [],
+  "checks": [{"name": "<verification performed>", "result": "PASS"}],
+  "issues": [],
+  "questions": [],
+  "threads": [],
+  "digest": null,
+  "testRun": null,
+  "next": "factory"
+}
 ```
 
-- `PASS`: exit criteria met. `CHANGES_REQUESTED`: another agent must fix the listed issues. `FAIL`: this stage could not meet its criteria. `BLOCKED`: a human decision is needed.
-- Valid issue owners: {{owners}}, `product-analyst`, `solution-architect`, `technical-designer`.
+- List every changed file and artifact as a project-relative path. List thread IDs for the director to forward. Report checks as PASS, FAIL or SKIP. Include evidence of actual checks, never secrets or raw logs.
+- Use PASS only with at least one successful check and no failures. For CHANGES_REQUESTED or FAIL, return each issue with `id`, `severity`, `owner` and `detail`. Assign the role responsible for the affected artifact, including the planner, test engineer or writer when applicable. An advisory minor or nit may accompany PASS only with `"disposition": "advisory"`.
+- For BLOCKED, list specific questions for the director in `questions`. Specialists never ask the human directly. The director controls subsequent assignments.
+- For PASS at test, review-code or review-security, include your report path in `artifacts` and the verified implementation digest in `digest`. For either review also echo `testRun` from the assignment. Return BLOCKED if the implementation changes during verification. Other stages leave these fields null.

@@ -5,18 +5,32 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const valid = (value) => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,119}$/i.test(value);
 const fresh = (r) => Date.now() - r.time < 60000;
-const limit = (stage) => ({ test: 3, 'review-security': 2, 'review-code': 2 })[stage] || 0;
-export function actions(r) {
+function retryLimit(stage, loops) {
+  let budget;
+  if (stage === 'test') budget = loops?.test ?? 3;
+  else if (stage === 'review-security' || stage === 'review-code') budget = loops?.review ?? 2;
+  return Number.isSafeInteger(budget) && budget > 0 ? budget : 0;
+}
+
+function validAssignment(value) {
+  if (value === 'n/a') return true;
+  if (typeof value !== 'string' || value.length > 4096) return false;
+  const ids = value.split(',');
+  return ids.every((id) => /^[a-z0-9][a-z0-9._-]{0,119}$/i.test(id)) && new Set(ids).size === ids.length;
+}
+
+export function actions(r, loops) {
   if (!fresh(r) || r.pending || r.dispatch) return [];
   if (r.state === 'paused') return ['resume'];
   if (r.state === 'running') return ['pause'];
-  if (r.state === 'failed' && r.attempt <= limit(r.stage)) return ['retry'];
+  if (r.state === 'failed' && r.attempt <= retryLimit(r.stage, loops)) return ['retry'];
   return [];
 }
 
 // One private local ledger per checkout. A transaction covers both the
 // capability revision and its receipt; no authority comes from a board post.
-export function gate(dir) {
+export function gate(dir, loops) {
+  const available = (r) => actions(r, loops);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dir, 'controls.sqlite'));
   db.exec(`PRAGMA busy_timeout=2500;
@@ -60,7 +74,7 @@ export function gate(dir) {
       }
       const r = get('runs', run);
       const allowed =
-        r && ['change', 'stage', 'attempt', 'revision'].every((k) => r[k] === b[k]) && actions(r).includes(action);
+        r && ['change', 'stage', 'attempt', 'revision'].every((k) => r[k] === b[k]) && available(r).includes(action);
       const receipt = {
         ...intent,
         operator: 'human',
@@ -81,13 +95,21 @@ export function gate(dir) {
     return atomic(() => {
       let r = get('runs', run);
       if (op === 'start') {
-        if (![fields.change, fields.stage, fields.agent].every(valid)) throw Error('invalid');
+        const assigned = fields.assigned ?? 'n/a';
+        if (
+          ![fields.change, fields.stage, fields.agent].every(valid) ||
+          fields.change.length > 80 ||
+          fields.stage.length > 64 ||
+          fields.agent.length > 64 ||
+          !validAssignment(assigned)
+        ) throw Error('invalid');
         if (r) throw Error('conflict');
         r = {
           run,
           change: fields.change,
           stage: fields.stage,
           agent: fields.agent,
+          assigned,
           state: 'running',
           revision: 1,
           attempt: 1,
@@ -99,7 +121,7 @@ export function gate(dir) {
           const receipt = get('receipts', r.pending);
           const { action } = receipt;
           delete r.pending;
-          if (!actions(r).includes(action) || receipt.revision !== r.revision) {
+          if (!available(r).includes(action) || receipt.revision !== r.revision) {
             receipt.status = 'rejected';
             receipt.reason = 'Expired capability';
           } else {
@@ -134,19 +156,23 @@ export function gate(dir) {
     });
   }
   function snapshot() {
-    const runs = list('runs').map((r) => ({ ...r, actions: actions(r), stale: !fresh(r) && r.state !== 'complete' }));
+    const runs = list('runs').map((r) => ({ ...r, actions: available(r), stale: !fresh(r) && r.state !== 'complete' }));
     const stale = new Set(runs.filter((r) => r.stale).map((r) => r.run));
     const receipts = list('receipts').map((a) =>
       a.status === 'requested' && stale.has(a.run) ? { ...a, status: 'indeterminate' } : a,
     );
     return { runs, receipts };
   }
-  return { request, signal, snapshot, close: () => db.close() };
+  function lookup(run) {
+    if (!valid(run)) throw Error('invalid');
+    return get('runs', run);
+  }
+  return { request, signal, lookup, snapshot, actions: available, close: () => db.close() };
 }
 
 export async function checkpoint(g, run, wait = sleep) {
   let r = g.signal(run, 'checkpoint');
-  while (r.state === 'paused' || (r.state === 'failed' && actions(r).includes('retry'))) {
+  while (r.state === 'paused' || (r.state === 'failed' && g.actions(r).includes('retry'))) {
     await wait(1000);
     r = g.signal(run, 'checkpoint');
   }

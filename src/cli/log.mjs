@@ -33,6 +33,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
+import { validChange } from '../identity.mjs';
 import { project } from '../config.mjs';
 import { recordPath, withLogLock } from './records.mjs';
 
@@ -146,7 +147,7 @@ async function cmdLog(args) {
     console.error('log requires --change --stage --agent --status --summary');
     process.exit(2);
   }
-  if (!/^[a-z0-9][a-z0-9_-]{0,119}$/i.test(change) || change === 'archive') throw Error('Invalid change ID');
+  if (!validChange(change)) throw Error('Invalid change ID');
   if ([stage, agent, status, args.ts].some((value) => /[\r\n·]/.test(value))) throw Error('Invalid log header');
   if ([summary, args.artifacts, args.issues, args.decision].some((value) => /^##\s+\d+\./m.test(value)))
     throw Error('Unexpected log entry in field');
@@ -178,6 +179,12 @@ async function cmdLog(args) {
     }
     if (!root) root = SCRIPT_ROOT;
   }
+  const featureBranch = 'change/' + change;
+  const target = roots.get(root);
+  if ((target?.startsWith('change/') && target !== featureBranch) ||
+      ([...roots.values()].includes(featureBranch) && target !== featureBranch) ||
+      (roots.get(SCRIPT_ROOT)?.startsWith('change/') && SCRIPT_ROOT !== root))
+    throw Error('Refusing cross-feature log write');
   const changeDir = recordPath(root, CHANGES, change);
   if (!existsSync(changeDir)) {
     console.error(

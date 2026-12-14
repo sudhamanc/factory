@@ -120,7 +120,7 @@ export function init(root, options = {}) {
 /** Render agents and commands into .opencode/. Never overwrites hand-written files. */
 export function sync(root, options = {}) {
   const config = loadConfig(root);
-  const files = render(root, config);
+  const files = render(root, config, { change: options.change });
   const created = seedStandards(root, config, {
     check: options.check,
     agents: AGENTS_STARTER(config),

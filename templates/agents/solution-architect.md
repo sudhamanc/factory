@@ -46,7 +46,7 @@ Read `{{docs}}/architecture/brief.md`, the change's `proposal.md` and `specs/**`
 
 ## Finish
 
-`stage: hld`; `artifacts` with `design.md` and any ADRs; `next: technical-designer`.
+`stage: hld`; `artifacts` with `design.md` and any ADRs; `next: factory`.
 
 {{> handoff}}
 
