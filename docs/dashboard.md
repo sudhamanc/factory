@@ -17,11 +17,17 @@ Run it from anywhere inside a factory project. The server binds to `127.0.0.1` o
 | Project plan | roadmaps, timeline, critical path, what-if forecast | `docs/roadmap/*.md` `Depends on` column |
 | Threads | conversations and reviews, reply and lifecycle actions | the board |
 | Agents | live and historical sessions per role, tokens, run controls | opencode service, gate ledger, Langfuse |
-| Insights | stage performance, tokens and cost estimates, trace waterfalls | logs, opencode, Langfuse |
+| Insights | stage performance, tokens and cost estimates, trace waterfalls, review lessons | logs, opencode, Langfuse, local lesson records |
 
 **Overview** lists each open runner, including simultaneous agents on one change. Only fresh runners reporting `running` count as active. A change without a fresh runner shows its last report. Use **Agents** for OpenCode sessions outside the gate.
 
 **History** orders records newest first, 50 per page. Search by change ID, stage, agent or status and filter by record type or change. Each thread and runner contributes its latest snapshot. Open the row to inspect replies or controls. Individual stage reports and operator requests remain separate records.
+
+## Review lessons
+
+Open **Insights → Lessons** in the coordinator dashboard. Filter by role or status and follow the thread link to inspect the original review. Each record shows the cue, proposed action and evidence path. The count shows how many records match the filters.
+
+Use **Refresh lessons** to recheck the source threads. A changed, missing or reopened thread marks its lesson as retracted. The dashboard reads the current state on demand. Run `software-factory lessons list` to persist detected retractions. Shadow lessons never change live prompts or approvals.
 
 ## Roadmap format
 

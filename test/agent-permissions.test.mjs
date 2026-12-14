@@ -112,6 +112,30 @@ test('rendering neutral prompts after a feature restores the original permission
   assert.equal(effect(restored, 'code-reviewer', 'edit', report), 'deny');
 });
 
+test('the validator cannot author specifications, delegate, edit profiles or submit lessons', () => {
+  const cfg = structuredClone(DEFAULTS);
+  const role = 'spec-validator';
+  const scoped = files(cfg, 'add-export');
+  assert.equal(effect(scoped, 'factory', 'subagent', role), 'allow');
+  assert.equal(effect(scoped, role, 'subagent', 'product-analyst'), 'deny');
+  for (const file of ['src/main.js', 'docs/requirements.md', 'openspec/changes/add-export/proposal.md'])
+    assert.equal(effect(scoped, role, 'edit', file), 'deny');
+  assert.equal(effect(scoped, role, 'shell', 'software-factory validation digest add-export docs/requirements.md'), 'allow');
+  for (const cmd of ['npm test', 'software-factory validation digest other README.md', 'software-factory lessons save'])
+    assert.equal(effect(scoped, role, 'shell', cmd), 'deny');
+  assert.equal(effect(scoped, 'factory', 'shell', 'software-factory lessons list'), 'deny');
+  assert.equal(effect(scoped, 'factory', 'shell', 'software-factory lessons save'), 'allow');
+  assert.equal(effect(scoped, 'backend-developer', 'shell', 'software-factory lessons save'), 'deny');
+  assert.equal([...files(cfg).keys()].filter(f => f.startsWith('agents/')).length, 13);
+  assert.match(prompt(scoped, role), /counterexample/);
+  assert.match(prompt(scoped, 'factory'), /validation check/);
+  assert.match(prompt(scoped, 'test-engineer'), /validationRun/);
+  assert.equal(effect(scoped, 'test-engineer', 'shell', 'software-factory validation check add-export'), 'allow');
+  assert.equal(effect(scoped, 'test-engineer', 'shell', 'software-factory validation check other'), 'deny');
+  cfg.roles[role].writes = ['**'];
+  assert.throws(() => validate(cfg), /read-only/);
+});
+
 test('developer metadata has safe scalar encoding, field validation and reserved IDs', () => {
   const cfg = structuredClone(DEFAULTS);
   const d = cfg.developers['backend-developer'];

@@ -5,6 +5,7 @@ import { readFile, realpath, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { KINDS } from '../cli/board.mjs';
 import { PACKAGE_ROOT, loadConfig } from '../config.mjs';
+import { listLessons } from '../lessons.mjs';
 import { hash, reader, sources } from './state.mjs';
 import { gate } from './control.mjs';
 import { provider } from './telemetry.mjs';
@@ -171,6 +172,15 @@ export function board(
         return send(route === 'controls' ? 202 : 200, await task);
       }
       if (req.method !== 'GET') throw problem(405, 'Unsupported method');
+      // Rechecking lesson provenance reads the board. Keep this off the snapshot polling path.
+      if (route === 'lessons') {
+        const items = listLessons(base, config, { readOnly: true }).map(
+          ({ id, change, role, cue, action, evidence, evidenceHash, thread, reviewer, status, reason }) => ({
+            id, change, role, cue, action, evidence, evidenceHash, thread, reviewer, status, reason,
+          }),
+        );
+        return send(200, { items, asOf: Date.now() });
+      }
       const { data, view, etag } = await snapshot();
       if (route === 'snapshot') {
         res.setHeader('ETag', etag);

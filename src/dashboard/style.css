@@ -435,7 +435,38 @@ summary {
 details summary {
   padding: 10px;
 }
+.lesson + .lesson {
+  border-top: 1px solid var(--line);
+}
+.lesson dl {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 8px;
+  margin: 14px 0;
+}
+.lesson dt,
+.lesson summary {
+  color: var(--m);
+  font-size: 13px;
+}
+.lesson dd {
+  margin: 0;
+}
+.lesson summary {
+  padding: 0;
+}
+.lesson details code {
+  display: block;
+  font-size: 12px;
+}
 @media (max-width: 740px) {
+  .lesson dl {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+  .lesson dd {
+    margin-bottom: 7px;
+  }
   .grid,
   .cols {
     grid-template-columns: 1fr;

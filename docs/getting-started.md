@@ -39,7 +39,8 @@ Presets: `fullstack` (default) creates `backend-developer` and `frontend-develop
 1. **`AGENTS.md`**: opencode loads it into every agent. Describe the product, architecture, stack, exact commands, standards and constraints. Everything domain-specific belongs here, not in the factory.
 2. **`.factory/config.json`**: set developer roles and their write scopes, check commands, stages (threat model, docs, deploy) and approvals. See [Configuration](configuration.md).
 3. **`.factory/roles/<role>.md`** (optional): extra guidance appended to one agent, for example framework conventions for `frontend-developer` or deploy commands for `devops-engineer`.
-4. Run `software-factory sync`, then `software-factory standards --before-brief`.
+4. Record a user-confirmed goal and one boundary example in a stable project document such as `docs/requirements.md`. Include it in the approved base for feature worktrees. The validator needs a source independent of the proposed OpenSpec change.
+5. Run `software-factory sync`, then `software-factory standards --before-brief`.
 
 Optional: make the orchestrator the default agent in `opencode.jsonc`:
 
@@ -69,6 +70,8 @@ cd ~/factory && git pull && npm install       # or npm install -g github:<owner>
 cd my-project && software-factory sync         # re-render agents from the new templates
 software-factory doctor
 ```
+
+Reopen OpenCode after syncing. Before resuming an active change, run `software-factory validation check <id>` in its feature checkout. For a missing or stale decision, resume at independent validation and obtain new test and review receipts. Archived changes need no backfill.
 
 `sync` also adds missing starter documents and the architecture skill to older projects.
 `sync --check` reports missing files without writing them and exits nonzero on drift.

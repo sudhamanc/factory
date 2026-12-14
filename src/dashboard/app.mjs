@@ -90,6 +90,7 @@ let data,
   section,
   filters,
   thread,
+  lessons,
   trace,
   traceKey,
   loading = false,
@@ -741,21 +742,78 @@ function localUsage() {
         ))
   );
 }
+function lessonCard(item, threads) {
+  const matches = (threads.get(item.thread) || []).filter((t) => t.change === item.change && t.author === item.reviewer);
+  const source = matches.length === 1
+    ? link('thread/' + enc(matches[0].key), esc(item.thread), 'blue')
+    : esc(item.thread);
+  const change = card(item.change) ? link('change/' + enc(item.change), esc(item.change), 'blue') : esc(item.change);
+  const withdrawn = item.status === 'retracted';
+  return `<article class="lesson pad">
+    <div class="spread"><b>${esc(item.role)}</b>${withdrawn ? pill('Retracted', 'amber') : pill('Shadow', 'blue')}</div>
+    ${withdrawn ? `<p class="amber">Retracted · ${esc(item.reason || 'Source no longer verified')}</p>` : ''}
+    <dl><dt>Cue</dt><dd>${esc(item.cue)}</dd>
+      <dt>Proposed action</dt><dd>${esc(item.action)}</dd>
+      <dt>Evidence</dt><dd><code>${esc(item.evidence)}</code></dd>
+      <dt>Review</dt><dd>${esc(item.reviewer)} · ${source} · ${change}</dd></dl>
+    <details><summary>Record identifiers</summary>
+      <small>Lesson ID</small><code>${esc(item.id)}</code>
+      <small>Evidence SHA-256</small><code>${esc(item.evidenceHash)}</code></details></article>`;
+}
+
+function lessonList() {
+  const reload = '<button data-lessons>Refresh lessons</button>';
+  if (!lessons || lessons.loading) return empty('Checking lesson sources…');
+  if (lessons.failed) return box('Review lessons', empty('Lessons unavailable. Check the source and try again.'), reload);
+  const role = filters.get('role'), status = filters.get('status');
+  const all = lessons.items;
+  const matching = all.filter((l) => (!role || l.role === role) && (!status || l.status === status));
+  const { items, page, pages } = historyPage(matching, new URLSearchParams({ page: filters.get('page') || '1' }));
+  const controls = select('role', 'Role', [['', 'All roles'], ...values(all.map((l) => l.role))], role) +
+    select('status', 'Status', [['', 'All records'], ['shadow', 'Shadow'], ['retracted', 'Retracted']], status);
+  const pager = pages > 1 ? `<div class="row gap">
+    ${page > 1 ? `<button data-lesson-page="${page - 1}">← Previous</button>` : ''}Page ${page} of ${pages}
+    ${page < pages ? `<button data-lesson-page="${page + 1}">Next →</button>` : ''}</div>` : '';
+  const threads = Map.groupBy(data.threads, (t) => t.id);
+  const body = items.map((item) => lessonCard(item, threads)).join('') ||
+    empty(all.length ? 'No matching records.' : 'Lessons from verified review findings will appear here.');
+  return `<p class="mb">Shadow lessons are for human review only. They never change agent instructions or approvals. Counts show how many lessons were recorded. They do not measure effectiveness.</p>
+    <div class="spread mb"><div class="row">${controls}</div>${reload}</div>` +
+    box('Review lessons · ' + count(matching.length), body, '<small>Checked ' + esc(date(lessons.asOf)) + '</small>') +
+    pager;
+}
+
+async function loadLessons() {
+  if (lessons?.loading) return;
+  const n = epoch;
+  lessons = { loading: true };
+  render();
+  try {
+    const response = await api('lessons');
+    if (n === epoch) lessons = response.result;
+  } catch {
+    if (n === epoch) lessons = { failed: true };
+  }
+  if (n === epoch) render();
+}
+
 function insights() {
   const t = id || 'performance',
     now = Date.now(),
     from = now - days() * 86400000;
   const top =
-    heading('Factory insights', t === 'traces' ? '' : windowSelect()) +
+    heading('Factory insights', t === 'traces' || t === 'lessons' ? '' : windowSelect()) +
     tabs(
       'insights',
       [
         ['performance', 'Performance'],
         ['cost', 'Tokens & cost'],
         ['traces', 'Traces'],
+        ['lessons', 'Lessons'],
       ],
       t,
     );
+  if (t === 'lessons') return top + lessonList();
   if (t === 'traces') return top + traceList();
   if (t === 'cost') {
     const u = usage(observations());
@@ -1093,6 +1151,10 @@ async function loadActivity() {
 }
 async function details(refresh = false) {
   const n = epoch;
+  if (route === 'insights' && id === 'lessons') {
+    if (!lessons) await loadLessons();
+    return;
+  }
   if (route === 'agents' || (route === 'insights' && id === 'cost')) void loadActivity();
   if (route === 'thread') {
     const t = data.threads.find((t) => t.key === id);
@@ -1177,6 +1239,7 @@ function parseRoute() {
 let last = location.hash;
 function navigate() {
   epoch++;
+  lessons = null;
   positions.set(last, remember());
   last = location.hash;
   parseRoute();
@@ -1186,7 +1249,7 @@ function navigate() {
   if (data) details().catch((e) => ($('alert').textContent = e.message));
 }
 function filter(key, value) {
-  if (route === 'history') filters.delete('page');
+  if (route === 'history' || (route === 'insights' && id === 'lessons')) filters.delete('page');
   if (value) filters.set(key, value);
   else filters.delete(key);
   last = location.hash.split('?')[0] + '?' + filters;
@@ -1254,6 +1317,10 @@ view.addEventListener('click', (event) => {
   if (!(event.target instanceof Element)) return;
   const button = event.target.closest('button');
   if (!button) return;
+  if (route === 'insights' && id === 'lessons') {
+    if (button.hasAttribute('data-lessons')) return void loadLessons();
+    if (button.dataset.lessonPage) return filter('page', button.dataset.lessonPage);
+  }
   const { transition, action, back, id: messageId } = button.dataset;
   if (back !== undefined) {
     if (positions.size > 1) history.back();

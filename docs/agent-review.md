@@ -15,11 +15,17 @@ All eight findings from the [baseline review](https://github.com/sudhamanc/facto
 | 7. Role configuration | [Validation](../src/config.mjs) checks metadata and reserved names. The renderer quotes dynamic frontmatter and derives built-in write scopes from project paths. | [Custom layouts and metadata](../test/agent-permissions.test.mjs) |
 | 8. Identifier limits | [Feature IDs](../src/identity.mjs) support 2–80 characters. The director uses a separate UUID for each run and reserves `intake` for the brief and scope. The [trace plugin](../plugin/handoff.ts) accepts the same 80-character maximum and preserves older trace labels. | [Long IDs and retry limits](../test/run-identity.test.mjs) |
 
+## Independent validation and lessons
+
+The [spec validator](../templates/agents/spec-validator.md) challenges the proposed scenarios against an independent statement of user intent. [Validation tests](../test/spec-validation.test.mjs) cover copied inputs, missing evidence and changes to the source. The [handoff tests](../test/review-evidence.test.mjs) verify that replacing a validation invalidates both completed tests and tests still in flight.
+
+[Review lessons](../src/lessons.mjs) preserve a cue, proposed action and source references for human evaluation. [Provenance tests](../test/lessons.test.mjs) cover duplicates and withdrawals. [Dashboard tests](../test/lesson-view.test.mjs) check the read-only view.
+
 ## Updating an existing project
 
 1. Keep deployment disabled until the project has reviewed both target-specific commands. Check existing tasks for an owner, a literal `[files: ...]` list and a `verify:` condition.
 2. Run `software-factory sync` in the coordinator. Start a fresh OpenCode session. Run `software-factory sync --change <id>` on the corresponding `change/<id>` branch before opening its feature session.
-3. Start new runs with UUIDs. Revalidate any work in progress using [structured handoffs](how-it-works.md#handoffs). Old Markdown reports alone cannot satisfy the new evidence check.
+3. Start new runs with UUIDs. Obtain [independent validation](how-it-works.md#independent-spec-validation) for active changes before accepting downstream [structured handoffs](how-it-works.md#handoffs). Old Markdown reports alone cannot satisfy the new evidence check.
 4. Before staging, restore neutral prompts with `software-factory sync`. Verify `software-factory sync --check` and `software-factory evidence check <id>` in the feature checkout. Keep the local evidence ledger out of Git.
 
 ## Verification boundary

@@ -6,6 +6,7 @@ import { project, roleIds } from '../config.mjs';
 import { gate } from '../dashboard/control.mjs';
 import { validateTasks } from '../dispatch.mjs';
 import { checkChange, implementationDigest, recordResult, reports, requireEvidence } from '../evidence.mjs';
+import { recordValidation, requireValidation, validationInputs } from '../spec-validation.mjs';
 import { roadmaps } from './dispatch.mjs';
 import { recordPath } from './records.mjs';
 
@@ -24,7 +25,7 @@ export function validateHandoff(run, data, config) {
   if ((data.change === 'intake') !== ['brief', 'scope'].includes(data.stage)) throw Error('Wrong intake stage');
   const stageOwners = new Map([
     ['brief', 'solution-architect'], ['scope', 'product-analyst'], ['requirements', 'product-analyst'],
-    ['hld', 'solution-architect'], ['lld', 'technical-designer'], ['plan', 'delivery-planner'],
+    ['validate-spec', 'spec-validator'], ['hld', 'solution-architect'], ['lld', 'technical-designer'], ['plan', 'delivery-planner'],
     ['threat-model', config.stages.threatModel && 'security-reviewer'],
     ['docs', config.stages.docs && 'tech-writer'], ['deploy', config.stages.deploy && 'devops-engineer'],
     ...Array.from(reports, ([stage, [owner]]) => [stage, owner]),
@@ -41,6 +42,8 @@ export function validateHandoff(run, data, config) {
       !data.checks.every((c) => text(c?.name) && ['PASS', 'FAIL', 'SKIP'].includes(c.result)) ||
       !Array.isArray(data.questions) || !data.questions.every(text) || !Array.isArray(data.issues))
     throw Error('Invalid handoff fields or evidence');
+  if (data.stage === 'validate-spec' && (data.changed.length || data.artifacts.length || data.assigned !== 'n/a'))
+    throw Error('Spec validation is read-only and requires an unassigned review');
   if (data.issues.some((issue) => !text(issue?.id) || !text(issue.detail) || !owners.has(issue.owner) ||
       !['blocker', 'major', 'minor', 'nit'].includes(issue.severity))) throw Error('Invalid finding or owner');
   if (data.status === 'PASS') {
@@ -120,6 +123,7 @@ export function acceptHandoff(root, config, expected, data) {
     const result = validateHandoff(ledger.lookup(expected), data, config);
     const target = checkout(root, result.change);
     checkTargets(target, config, result);
+    if (result.stage === 'validate-spec') return recordValidation(target, config, result);
     return recordResult(target, config, result);
   } finally {
     ledger.close();
@@ -144,6 +148,16 @@ export async function main([run, ...extra]) {
   }
   const { root, config } = project();
   console.log(JSON.stringify(acceptHandoff(root, config, run, data)));
+}
+
+export function validation([op, change, source, ...extra]) {
+  if (extra.length || !change || !(op === 'digest' && source || op === 'check' && source === undefined))
+    throw Error('Usage: validation digest <change> <source.md> or validation check <change>');
+  const { root, config } = project();
+  const result = op === 'digest'
+    ? validationInputs(root, config, change, source)
+    : requireValidation(root, config, change);
+  console.log(JSON.stringify(result));
 }
 
 export function evidence([op, change, ...extra]) {

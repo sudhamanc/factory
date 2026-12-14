@@ -35,9 +35,9 @@ Assumptions and exclusions
 
 ## Mode `requirements`
 
-Create the change and write **proposal.md and the spec deltas only**. Design and tasks belong to other agents.
+Create the change and write **proposal.md and the spec deltas only**. Design and tasks belong to other agents. Cite the original requirement and flag assumptions. Return the independent source path in the handoff summary. If the validator finds a contradiction, revise the existing change and recheck affected scenarios. Never create a second change for a correction.
 
-1. Load the `openspec-propose` skill for mechanics. Run `{{openspec}} list --specs` to see existing capabilities, then `{{openspec}} new change <id>`.
+1. Load the `openspec-propose` skill for mechanics. Run `{{openspec}} list --specs` to see existing capabilities, then `{{openspec}} new change <id>` only for a new feature.
 2. Run `{{openspec}} instructions proposal --change <id> --json`. Write `proposal.md` following its `instruction` and `template`. Include Why, What Changes, Capabilities (new or modified, using exact existing names), Impact (APIs, events, data, UIs, integrations), Out of scope, Assumptions and a Demo story.
 3. Run `{{openspec}} instructions specs --change <id> --json`. Write one `specs/<capability>/spec.md` per capability:
    - Use `## ADDED|MODIFIED|REMOVED Requirements`, `### Requirement:` with SHALL/MUST, and `#### Scenario:` with **WHEN/THEN** bullets.

@@ -57,6 +57,7 @@ test('init adds a configured factory without unresolved placeholders', async (t)
     'product-analyst.md',
     'security-reviewer.md',
     'solution-architect.md',
+    'spec-validator.md',
     'tech-writer.md',
     'technical-designer.md',
     'test-engineer.md',

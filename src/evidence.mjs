@@ -4,6 +4,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rea
 import { join, posix } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { validChange } from './identity.mjs';
+import { requireValidation } from './spec-validation.mjs';
 import { recordPath, transaction } from './cli/records.mjs';
 
 export const reports = new Map([
@@ -104,6 +105,12 @@ export function recordResult(root, config, result) {
   checkChange(change);
   const role = reports.get(stage);
   const pass = status === 'PASS';
+  // Each accepted downstream result requires the current validation. Always
+  // record negative verdicts so they can supersede earlier approvals.
+  const validation = pass && !['brief', 'scope', 'requirements'].includes(stage)
+    ? requireValidation(root, config, change) : null;
+  if (pass && stage === 'test' && result.validationRun !== validation.key)
+    throw Error('Test must reference the current validation run');
   let digest = null, report = null;
   if (role) {
     if (agent !== role[0]) throw Error('Wrong evidence owner');
@@ -118,12 +125,15 @@ export function recordResult(root, config, result) {
     db.exec('CREATE TABLE IF NOT EXISTS results (key TEXT PRIMARY KEY, stage TEXT, status TEXT, digest TEXT, report TEXT, testRun TEXT)');
     const key = run + ':' + attempt;
     if (db.prepare('SELECT 1 FROM results WHERE key=?').get(key)) throw Error('Duplicate handoff');
-    let testRun = null;
+    // The existing testRun column stores the parent receipt. A test points
+    // to validation, and each review points to that test. Legacy tests have
+    // a null parent and therefore require a fresh run.
+    let parent = stage === 'test' && pass ? validation.key : null;
     if (pass && role && stage !== 'test') {
-      testRun = requireResult(db, root, config, change, 'test', digest);
-      if (testRun !== result.testRun) throw Error('Review must reference the current test run');
+      parent = requireResult(db, root, config, change, 'test', digest, validation.key);
+      if (parent !== result.testRun) throw Error('Review must reference the current test run');
     }
-    db.prepare('INSERT INTO results VALUES (?,?,?,?,?,?)').run(key, stage, status, digest, report, testRun);
+    db.prepare('INSERT INTO results VALUES (?,?,?,?,?,?)').run(key, stage, status, digest, report, parent);
     return { key, change, stage, status, digest };
   });
 }
@@ -132,13 +142,14 @@ export function requireEvidence(root, config, change) {
   checkChange(change);
   const file = ledger(root, config, change);
   if (!existsSync(file)) throw Error('No test or review evidence for this change');
+  const validation = requireValidation(root, config, change);
   const digest = implementationDigest(root, config);
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     db.exec('PRAGMA busy_timeout=2500; BEGIN');
-    const testRun = requireResult(db, root, config, change, 'test', digest);
+    const testRun = requireResult(db, root, config, change, 'test', digest, validation.key);
     for (const stage of ['review-code', 'review-security']) requireResult(db, root, config, change, stage, digest, testRun);
-    return { change, digest, testRun };
+    return { change, digest, testRun, validationRun: validation.key, specDigest: validation.specDigest };
   } finally {
     db.close();
   }

@@ -1,5 +1,5 @@
 ---
-description: Run the {{project}} software factory on a high-level requirement (scope → requirements → design → plan → build → test → review → docs → archive)
+description: Run the {{project}} software factory on a high-level requirement (scope → requirements → independent validation → design → plan → build → test → review → docs → archive)
 agent: factory
 subagent: false
 ---

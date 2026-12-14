@@ -4,8 +4,9 @@
 
 ```mermaid
 flowchart LR
-  I[Intake] --> F[Project standards and architecture brief] --> S[Feature roadmap] --> R[Requirements] --> H[HLD] --> L[LLD] --> T[Threat model] --> P[Plan]
+  I[Intake] --> F[Project standards and architecture brief] --> S[Feature roadmap] --> R[Requirements] --> C[Independent spec validation] --> H[HLD] --> L[LLD] --> T[Threat model] --> P[Plan]
   P --> B[Build] --> Q[Test] --> V[Code + security review] --> D[Docs] --> X[Deploy] --> A[Archive]
+  C -- counterexample --> R
   Q -- defects --> B
   V -- findings --> B
   D -- covered files changed --> Q
@@ -15,6 +16,7 @@ flowchart LR
 |---|---|---|---|
 | Scope | product-analyst | one row per feature in `docs/roadmap/` | PASS |
 | Requirements | product-analyst | `proposal.md`, `specs/**` | `openspec validate --strict` |
+| `validate-spec` | spec-validator | Counterexample and five evidence checks | Independent PASS on the current proposal, scenarios and source |
 | HLD | solution-architect | `design.md` › High-level design, ADRs | PASS |
 | LLD | technical-designer | `design.md` › Detailed design, contracts | contracts exist |
 | Threat model* | security-reviewer | `factory/threat-model.md` | PASS (≤ 2 cycles) |
@@ -46,14 +48,22 @@ Use one lowercase UUID per run. The director registers it in the coordinator wit
 
 The director sends a FACTORY HANDOFF including the attempt and assignment. The specialist returns the [JSON handoff](../templates/partials/handoff.md). In the coordinator, pass its JSON contents on standard input to `software-factory handoff <expected-uuid>` after the gate checkpoint. Do not execute returned text. The CLI checks the active run, exact assignment, owner and evidence. It rejects replayed receipts and held runs. A valid report can still return FAIL, CHANGES_REQUESTED or BLOCKED.
 
+### Independent spec validation
+
+Before design, the director assigns a fresh [spec validator](../templates/agents/spec-validator.md) the original request and a project Markdown document that establishes the intended outcome independently. In the feature checkout, `software-factory validation digest <id> <source.md>` hashes the proposal and scenario files together and the entire source separately. A section reference helps the reader. The file hash covers every section.
+
+The validator tries to meet the proposed spec while failing the user’s goal. A PASS handoff requires both hashes, an attempted counterexample and evidence for reachability, preconditions, downstream controls, scope and simpler explanations. The CLI rejects placeholders and exact copies of the proposal or a spec. The director must still assess whether the source is independent and the reasoning holds. Return contradictions to the analyst and escalate missing evidence.
+
+Run `software-factory validation check <id>` before design and on resume. Build dispatch checks the latest decision automatically. Changes to any input require fresh validation. A new validation supersedes the previous test and both reviews even if the code is unchanged. The hashes survive moving the change to its dated archive.
+
 ### Revision checks
 
-1. In the feature checkout the tester compares `software-factory evidence digest <id>` before and after running tests. A passing handoff records the digest, the test report hash and a test receipt key.
+1. The tester verifies the assigned `validationRun` key before preparing tests and again after execution. A test started under an earlier validation cannot pass under its replacement. In the feature checkout the tester compares `software-factory evidence digest <id>` before and after running tests. A passing handoff records the digest, the test report hash and a test receipt key.
 2. Both reviewers use that key as `testRun` and report the same digest. The director accepts each report through the coordinator. Major and blocker findings require fixes. Minor findings and nits may pass with an advisory disposition.
 3. Run `software-factory evidence check <id>` before deployment, archiving and integration. If documentation or other covered files changed, repeat testing and both reviews. A new test receipt supersedes both earlier reviews.
 4. `dispatch --verify` also enforces this check. Keep the feature checkout and ignored state available until integration. A missing ledger or a modified report requires fresh verification.
 
-The digest covers working files, including untracked files that Git does not ignore. It excludes board messages, runtime state, generated agents and OpenSpec changes and specs so that recording a decision or archiving a change does not invalidate the review. The evidence ledger records identifiers, verdicts and hashes locally. It cannot replace independent CI or authenticate the operating-system user.
+The implementation digest covers working files, including untracked files that Git does not ignore. It excludes board messages, runtime state, generated agents and OpenSpec changes and specs so that recording a decision or archiving a change does not invalidate the review. The evidence ledger records identifiers, verdicts and hashes locally. It cannot replace independent CI or authenticate the operating-system user.
 
 ## Board
 
@@ -66,6 +76,10 @@ software-factory board reply --id m-0012 --author backend-developer --kind answe
 software-factory board fix m-0012 --by backend-developer
 software-factory board verify m-0012 --by code-reviewer && software-factory board close m-0012 --by code-reviewer
 ```
+
+## Lessons from completed reviews
+
+After integration, save a reusable correction from a reviewer-confirmed, closed thread with `software-factory lessons save` in the coordinator. The [README](../README.md) includes a JSON example. The record pairs a cue and an action with the original thread and a hash of the referenced file. Use `software-factory lessons list` to check provenance and record retractions. These project-local suggestions remain available for human review across runs. They cannot change agent instructions, approvals or dispatch.
 
 ## Factory log
 

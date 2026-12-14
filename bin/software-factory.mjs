@@ -22,7 +22,12 @@ Daily use
   board <command> …                Collaboration board (post, reply, threads, show, ack, fix, verify, close, reopen)
   log --change <id> …              Append a factory log entry; \`log check\` audits logs
   handoff <run-uuid>               Validate one JSON report from stdin in the coordinator
+  validation digest <change> <source.md>  Hash proposal, scenarios and independent source
+  validation check <change>        Require a current independent spec review
   evidence digest|check <change>   Hash the feature checkout or verify test and review evidence
+  lessons save                     Record a shadow lesson from JSON on stdin after a confirmed review
+  lessons list [--role <id>] [--change <id>]  Inspect lessons in the coordinator
+  lessons retract <id>              Withdraw a lesson using {"reason":"…"} on stdin
   gate <operation> <run> …         Cooperative pause/resume/retry checkpoints
   telemetry check                  Verify Langfuse credentials and connectivity
 
@@ -137,6 +142,10 @@ Next steps
       return (await import('../src/cli/log.mjs')).main(args);
     case 'handoff':
       return (await import('../src/cli/handoff.mjs')).main(args);
+    case 'validation':
+      return (await import('../src/cli/handoff.mjs')).validation(args);
+    case 'lessons':
+      return (await import('../src/cli/lessons.mjs')).main(args);
     case 'evidence':
       return (await import('../src/cli/handoff.mjs')).evidence(args);
     case 'gate':

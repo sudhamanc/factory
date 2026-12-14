@@ -132,16 +132,32 @@ export function permissions(role, config, writes, change) {
   const guarded = new Set(operations.flatMap((op) => [op, op + ' *']));
   for (const a of config.approvals) if (!guarded.has(a)) rules.push(rule('shell', a, 'ask'));
   rules.push(...deploymentRules(role, config));
+  if (role === 'spec-validator') {
+    rules.push(rule('shell', '*', 'deny'));
+    // Keep validation independent of the author, build tools and operators.
+    for (const action of ['threads', 'show', 'reply', 'post', 'verify', 'close'])
+      rules.push(rule('shell', config.cli + ' board ' + action + ' *', 'allow'));
+  }
   if (role !== 'factory') {
     for (const cli of new Set(['software-factory', config.cli])) {
-      for (const action of ['log', 'gate', 'handoff', 'evidence', 'sync', 'init']) {
+      for (const action of ['log', 'gate', 'handoff', 'evidence', 'validation', 'lessons', 'sync', 'init']) {
         const command = cli + ' ' + action;
         rules.push(rule('shell', command, 'deny'), rule('shell', command + ' *', 'deny'));
       }
       for (const flag of ['--claim', '--release'])
         rules.push(rule('shell', cli + ' dispatch *' + flag + '*', 'deny'));
+      if (role === 'spec-validator' && change && cli === config.cli)
+        rules.push(rule('shell', cli + ' validation digest ' + change + ' *', 'allow'));
+      if (role === 'test-engineer' && change && cli === config.cli)
+        rules.push(rule('shell', cli + ' validation check ' + change, 'allow'));
       if (['test-engineer', 'code-reviewer', 'security-reviewer'].includes(role))
         rules.push(rule('shell', cli + ' evidence digest *', 'allow'));
+    }
+  }
+  if (role === 'factory') {
+    for (const cli of new Set(['software-factory', config.cli])) {
+      // A lesson can be proposed by the director but never fed into its prompt.
+      rules.push(rule('shell', cli + ' lessons *', 'deny'), rule('shell', cli + ' lessons save', 'allow'));
     }
   }
   for (const cmd of guarded) rules.push(rule('shell', cmd, role === 'factory' ? 'ask' : 'deny'));

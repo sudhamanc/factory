@@ -68,7 +68,7 @@ The planner assigns each task to the role whose write scope covers its files, so
 
 ## Core roles
 
-`product-analyst`, `solution-architect`, `technical-designer`, `security-reviewer`, `delivery-planner`, `test-engineer`, `code-reviewer`, `tech-writer` and `devops-engineer` always exist (tech-writer only while `stages.docs` is on). Set `roles.<id>.skills` for role-specific skills. The tester and DevOps engineer also consume `checks`. Default scopes follow `paths.docs`, `paths.contracts` and `paths.tests`. A custom `writes` array replaces a role's defaults. Reviewers may edit only their assigned reports.
+`product-analyst`, `spec-validator`, `solution-architect`, `technical-designer`, `security-reviewer`, `delivery-planner`, `test-engineer`, `code-reviewer`, `tech-writer` and `devops-engineer` always exist (tech-writer only while `stages.docs` is on). Set `roles.<id>.skills` for role-specific skills. The tester and DevOps engineer also consume `checks`. Default scopes follow `paths.docs`, `paths.contracts` and `paths.tests`. A custom `writes` array replaces a role's defaults. Code and security reviewers may edit only their assigned reports. The spec validator cannot have write scopes. If an existing custom developer uses the reserved name `spec-validator`, rename that role and update its assignments before running `software-factory sync`.
 
 ## Feature permissions
 

@@ -9,14 +9,18 @@ flowchart TD
     request(["Your requirement"]) --> director["Factory director<br/>OpenCode"]
     director --> standards["Project standards<br/>AGENTS.md · README · OpenSpec · Architecture brief"]
     standards --> roadmap["Feature roadmap<br/>Dependencies and write scopes"]
-    roadmap --> words["Feature A<br/>Count words"]
-    roadmap --> slugs["Feature B<br/>Create slugs"]
+    roadmap --> intent{"Does each spec match<br/>the requested outcome?"}
+    intent -->|Revise| analyst["Clarify the requirement"] --> intent
+    intent -->|Validated A| words["Feature A<br/>Count words"]
+    intent -->|Validated B| slugs["Feature B<br/>Create slugs"]
     words --> checks{"Tests and reviews<br/>pass for this feature?"}
     slugs --> checks
     checks -->|No| fix["Owner fixes findings"]
     fix --> checks
     checks -->|Yes| finish["Document and archive"]
     finish --> delivered(["Approved integration"])
+    delivered -.-> learning["Verified fixes<br/>Lessons for human review"]
+    learning -.-> dashboard
     director -.-> dashboard["Local dashboard<br/>Live work and history"]
     classDef lead fill:#4338CA,stroke:#312E81,color:#FFFFFF,stroke-width:2px
     classDef plan fill:#E0E7FF,stroke:#6366F1,color:#1E1B4B
@@ -24,9 +28,9 @@ flowchart TD
     classDef gate fill:#FEF3C7,stroke:#D97706,color:#78350F
     classDef monitor fill:#0F2544,stroke:#0284C7,color:#FFFFFF
     class request,director lead
-    class standards,roadmap plan
+    class standards,roadmap,analyst,learning plan
     class words,slugs,finish,delivered work
-    class checks,fix gate
+    class intent,checks,fix gate
     class dashboard monitor
 ```
 
@@ -129,7 +133,9 @@ flowchart TD
     accTitle: How the director coordinates one feature
     accDescr: The director assigns roles. The analyst, architect, designer and planner prepare the work. Developers and DevOps implement it. Testing precedes two independent reviews. The director routes findings back to the owner.
     director["factory<br/>Assign work and verify each handoff"] --> analyst["product-analyst<br/>Roadmap and acceptance scenarios"]
-    analyst --> architect["solution-architect<br/>Feature design"]
+    analyst --> validator{"spec-validator<br/>Does the spec hold up?"}
+    validator -->|Contradiction| analyst
+    validator -->|Supported| architect["solution-architect<br/>Feature design"]
     architect --> designer["technical-designer<br/>Contracts and interfaces"]
     designer --> threat["security-reviewer<br/>Threat model"]
     threat --> planner["delivery-planner<br/>Name owners and files"]
@@ -155,10 +161,10 @@ flowchart TD
     class director,archive lead
     class analyst,architect,designer,planner design
     class backend,frontend,ops,writer work
-    class threat,test,code,security,verdict,repair gate
+    class validator,threat,test,code,security,verdict,repair gate
 ```
 
-The default `fullstack` preset generates **12 agent definitions**. The director selects from nine core specialists and two developer roles. The `single` preset generates **11** by replacing the two developers with `software-engineer`. These counts describe the available roles. The director launches only the roles a feature needs and can run separate sessions of the same role on independent tasks.
+The default `fullstack` preset generates **13 agent definitions**. The director selects from ten core specialists and two developer roles. The `single` preset generates **12** by replacing the two developers with `software-engineer`. These counts describe the available roles. The director launches only the roles a feature needs and can run separate sessions of the same role on independent tasks.
 
 #### Who owns each decision
 
@@ -166,7 +172,8 @@ The role links open the source templates. Paths below use the default project la
 
 | Planning role | Responsibility | Who uses the result |
 |---|---|---|
-| [`product-analyst`](templates/agents/product-analyst.md) | Splits the request into features, dependencies and write paths. Writes `proposal.md` and acceptance scenarios in `specs/`. | The director schedules the roadmap. The architect and tester use the scenarios. |
+| [`product-analyst`](templates/agents/product-analyst.md) | Splits the request into features, dependencies and write paths. Writes `proposal.md` and acceptance scenarios in `specs/`. | The director schedules the roadmap. The validator challenges the scenarios. |
+| [`spec-validator`](templates/agents/spec-validator.md) | Compares the proposed scenarios with independent project evidence. Reports a counterexample and five checks. Cannot edit the proposal. | The analyst corrects contradictions. The director escalates missing evidence and releases validated specs for design. |
 | [`solution-architect`](templates/agents/solution-architect.md) | Establishes the project brief before scope. Defines component boundaries, trade-offs and measurable budgets in `design.md`. | The designer refines the design. The tester checks its budgets. |
 | [`technical-designer`](templates/agents/technical-designer.md) | Adds detailed behavior to `design.md` and specifies interfaces in `contracts/`. | Security reviews the design. Developers implement the contracts. |
 | [`delivery-planner`](templates/agents/delivery-planner.md) | Writes `tasks.md` with owner IDs, files, ordering and a verification step per task. | The director dispatches the named owners and checks off accepted work. |
@@ -235,7 +242,18 @@ Make the following edits in the **target project**. Keep secrets, API keys and t
 2. **`AGENTS.md`** — Record the stack, directory layout, exact verification commands, project constraints and operations that require human approval. Preserve existing guidance.
 3. **`.factory/config.json`** — Review `developers`, their `writes` globs and `checks`, and `roles.test-engineer.checks`. Include unit tests in each developer's scope. Keep `stages.deploy` disabled for the first run.
 
-For **Text Tools**, append this guidance to `AGENTS.md` and put the test command in the project README.
+**Record the intended outcome before drafting a proposal.** Use a project Markdown file such as `docs/requirements.md` or a section of the project README. Include a real user, an example and a boundary case. The validator needs a source independent of the proposal. A generated setup stub alone provides no product evidence.
+
+For **Text Tools**, add the following user-approved behavior to the project README.
+
+```markdown
+## Expected behavior
+Editors need stable URL slugs and accurate word counts.
+A title of "North   Star" produces "north-star".
+Whitespace-only input contains zero words.
+```
+
+Append this guidance to `AGENTS.md` and put the test command in the project README.
 
 ```markdown
 ## Text Tools
@@ -284,7 +302,7 @@ opencode
 Inside OpenCode, use `/connect` if a provider is not configured. Select a provider and follow its sign-in prompts. Enter the following request in OpenCode, replacing the example with your own requirement for an existing project.
 
 ```text
-/factory Build two independent text utilities in separate modules. One counts words and returns zero for blank input. The other creates lowercase URL slugs and collapses repeated spaces into one hyphen. Include tests for each. --checkpoint plan
+/factory Use the Expected behavior section of README.md. Build two independent text utilities in separate modules. One counts words and returns zero for blank input. The other creates lowercase URL slugs and collapses repeated spaces into one hyphen. Include tests for each. --checkpoint plan
 ```
 
 The command selects the Factory director. The first run proceeds through these checkpoints.
@@ -292,13 +310,29 @@ The command selects the Factory director. The first run proceeds through these c
 1. **Architecture.** The solution architect uses the `architecture-brief` skill to establish `docs/architecture/brief.md`. Review the assumptions and constraints.
 2. **Scope.** The analyst writes a roadmap under `docs/roadmap/` with feature IDs, acceptance criteria, dependencies and expected write paths. The director reserves independent work and schedules up to four concurrent agent calls by default.
 3. **Git approvals.** Review the proposed base and staged paths before authorizing a commit. A fresh repository needs its first commit before Git can create feature worktrees. Include the reviewed setup files, project-local skills, brief and roadmap. Exclude `.factory/state/`, secrets and unrelated edits. Approve each worktree only after checking its path and `change/<id>` branch.
-4. **Plan review.** `--checkpoint plan` pauses before implementation. Planning files and Git approval requests can appear earlier. Review each feature's proposal, design, task owners, file scopes and checks in `openspec/changes/<id>/` before approving the build.
+4. **Independent validation.** The validator looks for a case that satisfies the proposal but fails the intended outcome. Insufficient evidence pauses that feature. Other independent features can proceed.
+5. **Plan review.** `--checkpoint plan` pauses before implementation. Planning files and Git approval requests can appear earlier. Review each feature's proposal, design, task owners, file scopes and checks in `openspec/changes/<id>/` before approving the build.
+
+### Validate the spec before building
+
+A proposal could require replacing every space with a hyphen. That passes a test for “North Star” but produces three hyphens for `North   Star`. The validator checks the original example, reports the contradiction and returns the proposal to the analyst.
+
+For each feature the validator examines **reachability**, **preconditions**, **downstream controls**, **scope** and **simpler explanations**. A passing handoff includes one attempted counterexample, evidence for every answer and hashes of the proposal, scenarios and source document. A contradiction requires revision. An unknown requires clarification. The director checks the reasoning, since a file hash alone cannot establish that a claim is true.
+
+Inspect the hashes and the current decision in the feature checkout. Replace the example ID and source with the actual assignment.
+
+```bash
+software-factory validation digest add-slugs README.md
+software-factory validation check add-slugs
+```
+
+The digest command only reads inputs. The independent validator's accepted handoff creates the receipt. A changed proposal, scenario or source document blocks build dispatch. Revalidation requires new test and review receipts. When upgrading, run `software-factory sync`, reopen OpenCode and validate active changes before resuming. Archived records stay intact.
 
 ### Feature permissions and review evidence
 
 The director runs `software-factory sync --change <id>` in the assigned feature checkout and loads the generated permissions in a fresh OpenCode session. Each reviewer can edit its own report for that change. Shared board threads carry the recipient run ID so two sessions of the same role can work independently.
 
-Tests and both reviews must cover the same implementation. Run `software-factory evidence check <id>` in the feature checkout to verify the recorded results against the current files. A source change requires fresh tests and both reviews. If the checkout or its ignored evidence ledger is lost, repeat verification.
+The test engineer checks the assigned validation receipt (`validationRun`) before preparing tests and after running them. If the spec is revalidated during testing, the director must start a fresh test run. Both reviewers reference that test receipt (`testRun`) and the same implementation digest. Run `software-factory evidence check <id>` in the feature checkout to verify the recorded results against the current files. A source change requires fresh tests and both reviews. If the checkout or its ignored evidence ledger is lost, repeat verification.
 
 Before staging a feature, the director runs `software-factory sync` followed by `software-factory sync --check` to restore the shared agent files. Keep feature-specific permissions and `.factory/state/` out of commits. See the [agent review](docs/agent-review.md) for the controls and their regression tests.
 
@@ -392,6 +426,32 @@ flowchart TD
     class plans,reports,gates,traces source
     class live,history screen
     class controls gate
+```
+
+### Learn from verified fixes
+
+Open **Insights → Lessons** in the coordinator dashboard. A shadow lesson is a suggestion for a human to evaluate. It never changes prompts, permissions, assignments or approval criteria. Filter by role or status, follow the review thread, and expand the record to inspect its ID and evidence hash.
+
+After integration the director can record a lesson from a challenge or red flag that the original code or security reviewer verified and closed. The board record must identify the change, recipient and cited file. Run the following from the coordinator only after replacing the example with your actual confirmed finding.
+
+```bash
+software-factory lessons save <<'JSON'
+{
+  "change": "add-slugs",
+  "role": "software-engineer",
+  "thread": "m-0042",
+  "cue": "A title contains adjacent whitespace",
+  "action": "Test a run of three spaces as well as a single space",
+  "evidence": "src/slug.mjs"
+}
+JSON
+software-factory lessons list --role software-engineer
+```
+
+Each closure counts once. The project stores the cue, action, file reference, hashes and review metadata in the coordinator's ignored state directory. Exclude secrets, personal data and raw logs. A missing, edited or reopened source thread withdraws its lesson on the next check. Dashboard refreshes are read-only. The CLI list command records detected withdrawals. To withdraw a lesson manually, substitute its full ID below.
+
+```bash
+printf '%s\n' '{"reason":"The original conclusion was reversed"}' | software-factory lessons retract "FULL_LESSON_ID"
 ```
 
 ### Inspect or resume a run

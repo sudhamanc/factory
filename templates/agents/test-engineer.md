@@ -20,7 +20,7 @@ The change's `specs/**` (the oracle), `design.md`, the contracts,{{#if threatMod
 
 1. **Traceability.** List every `#### Scenario:` across the change's spec deltas. For each, find or write at least one automated test and record it in the matrix.
 2. **Write the missing tests** at the right level: unit gaps (especially error paths), contract tests against changed API contracts, integration tests (with fakes or simulators for external systems), end-to-end tests for critical user flows, and smoke tests the release engineer can run after deploy.
-3. After writing tests, run `{{cli}} evidence digest <id>` immediately before and after the suite. If the values differ, discard the result and retry only after writers stop. On PASS include the verified digest in your report and JSON handoff. **Run everything relevant**, with coverage on changed packages:
+3. Confirm `{{cli}} validation check <id>` returns the assigned `validationRun` key before preparing tests and after running them. If validation is stale or replaced, return BLOCKED and request a fresh assignment. After writing tests, run `{{cli}} evidence digest <id>` immediately before and after the suite. If the values differ, discard the result and retry only after writers stop. On PASS include the verified digest in your report and JSON handoff. **Run everything relevant**, with coverage on changed packages:
 {{checks}}
    Also run `{{openspec}} validate <id> --strict`. Re-run a failing test once to rule out flakiness; report flaky tests as defects.
 4. **Write `{{changes}}/<id>/factory/test-report.md`:**
@@ -28,6 +28,7 @@ The change's `specs/**` (the oracle), `design.md`, the contracts,{{#if threatMod
    ```markdown
    # Test report: <change-id>
    Verdict: PASS | FAIL
+   Validation receipt: <validationRun>
    Implementation digest: <SHA-256>
    Run: <UTC timestamp> · <git sha>
 

@@ -8,6 +8,7 @@ import { rows } from '../dashboard/plan.mjs';
 import { features, buildTasks, verifyFiles } from '../dispatch.mjs';
 import { standards } from '../standards.mjs';
 import { requireEvidence } from '../evidence.mjs';
+import { requireValidation } from '../spec-validation.mjs';
 import { recordPath, transaction } from './records.mjs';
 import { validName as valid, validChange } from '../identity.mjs';
 
@@ -93,6 +94,7 @@ export function dispatch(root, config, name, { limit = 4, claim = false, release
         requireEvidence(root, config, feature.id);
         return verifyBranch(root, feature, config, target);
       }
+      requireValidation(root, config, feature.id);
       const file = recordPath(root, paths.changes, feature.id, 'tasks.md');
       return buildTasks(readFileSync(file, 'utf8'), config, feature.writes, limit, {
         change: feature.id,

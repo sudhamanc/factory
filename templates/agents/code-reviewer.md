@@ -32,7 +32,7 @@ Write `{{changes}}/<id>/factory/review-code.md`: the verdict; a summary; finding
 
 - Any blocker or major → `CHANGES_REQUESTED`, with each such finding as an issue owned by the agent that owns the file ({{owners}}).
 - For minor findings and nits, list their owners and mark them advisory. Post a non-actionable board message for each advisory item. PASS is allowed without a code fix for advisory items.
-- Post one actionable board thread per major or blocker with owner and file references. Verify fixes and close these threads before PASS. Read developers' review requests and check interactions with previous findings.
+- Post one actionable board challenge per major or blocker with `--owner <role>` and `--refs <project-relative-file>` so the verified fix can support a lesson. Verify fixes and close these threads before PASS. Read developers' review requests and check interactions with previous findings.
 
 ## Finish
 

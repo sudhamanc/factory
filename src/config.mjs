@@ -9,6 +9,7 @@ export const CONFIG_FILE = '.factory/config.json';
 // Roles every factory needs. Developer roles are configured per project.
 export const CORE_ROLES = [
   'product-analyst',
+  'spec-validator',
   'solution-architect',
   'technical-designer',
   'security-reviewer',
@@ -57,6 +58,7 @@ export const DEFAULTS = {
   // Report permissions are granted separately for one assigned feature.
   roles: {
     'product-analyst': { writes: [], skills: [] },
+    'spec-validator': { writes: [], skills: [] },
     'solution-architect': { writes: ['docs/adr/**', 'docs/architecture/**'], skills: [] },
     'technical-designer': { writes: ['contracts/**'], skills: [] },
     'security-reviewer': { writes: [], skills: [] },
@@ -187,6 +189,8 @@ export function validate(config) {
   for (const [id, role] of Object.entries(config.roles || {})) {
     if (!CORE_ROLES.includes(id)) errors.push('roles.' + id + ': unknown core role');
     validateRole(errors, 'roles.' + id, role, false);
+    if (id === 'spec-validator' && role?.writes?.length)
+      errors.push('roles.spec-validator.writes: independent validation is read-only');
     if (['security-reviewer', 'code-reviewer'].includes(id) && role?.writes?.length)
       errors.push('roles.' + id + '.writes: reviewers may edit only assigned reports');
   }
