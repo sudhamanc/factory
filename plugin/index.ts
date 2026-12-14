@@ -1,0 +1,503 @@
+/**
+ * software-factory — opencode server plugin (factory tracing).
+ *
+ * Install once (globally or per project). It stays inert unless the session's
+ * project has `.factory/config.json` with `telemetry.langfuse.enabled: true`.
+ *
+ * Emits Langfuse traces for factory runs: one tagged trace per
+ * (change, stage) segment, subagent agent observations named by handoff
+ * role, tool and model-call observations nested under them.
+ *
+ * Fail-open contract (design › Factory plugin): a broken plugin directory
+ * can never break opencode startup. Every Langfuse/OTel/AWS import is
+ * dynamic inside `setup` under try/catch; missing dependencies or init
+ * failure degrade to a warning + self-disable. Every hook body and event
+ * handler is wrapped in try/catch — EXCEPT the mask callback, which is
+ * fail-closed (masking.ts) and is wired directly into LangfuseSpanProcessor
+ * with no surrounding try/catch (TM-LF-01).
+ *
+ * Build-time event-subset verification (design › Hook surface, resolved
+ * against the installed opencode v2.4.5 / @opencode/client 2.4.5 types —
+ * the V2EventEncoded schema the design names as the build-time authority):
+ * the V2 event union has NO `session.error` and NO `message.part.updated`
+ * (both are V1-schema names). The working subset pinned here is therefore
+ *   session.created          (child-session detection via parentID)
+ *   session.idle             (subagent done → end its agent observation)
+ *   session.execution.failed (subagent errored → end its agent observation)
+ *   session.deleted          (subagent removed → end its agent observation)
+ *   session.usage.updated      (best-effort token metadata)
+ * `session.usage.recorded` is a durable event NOT in the subscribable
+ * V2Event union (only session.usage.updated is), so it is excluded.
+ * Over-subscribing is safe (unknown type names are ignored with a server-log
+ * warning), but the subset is pinned to what actually fires in V2.
+ */
+import { Plugin } from "@opencode/plugin";
+
+import { logError, logInfo, logWarn } from "./log.ts";
+
+const PLUGIN_ID = "software-factory";
+
+/** Structural view of an OTel span context (the deterministic-trace-id seam). */
+interface SpanContextLike {
+  traceId: string;
+  spanId: string;
+  traceFlags: number;
+}
+
+/**
+ * Structural view of the OTel span behind a Langfuse observation.
+ *
+ * Pinned against the installed @opentelemetry/api 1.9.1 `Span` interface
+ * (build/src/trace/span.d.ts): the span-context accessor is
+ * `spanContext(): SpanContext` — there is NO `context()` method (m-0983
+ * live-run finding: calling `context()` threw `is not a function` and
+ * broke every child observation).
+ */
+interface OtelSpanLike {
+  spanContext(): SpanContextLike;
+  setAttribute(key: string, value: string | readonly string[]): void;
+}
+
+/** Structural view of a Langfuse observation (span/agent/tool/generation). */
+interface LangfuseObsLike {
+  update(attributes: Record<string, unknown>): unknown;
+  end(): void;
+  readonly otelSpan: OtelSpanLike;
+}
+
+/**
+ * The subset of opencode event types this plugin acts on (pinned above).
+ * Kept as plain strings so the subscribe call does not depend on the
+ * generated event union at compile time.
+ */
+const SUBSCRIBED_EVENT_TYPES = [
+  "session.created",
+  "session.idle",
+  "session.execution.failed",
+  "session.deleted",
+  "session.usage.updated",
+] as const;
+
+/** The documented pattern for a predetermined trace id (Langfuse docs). */
+const PLACEHOLDER_PARENT_SPAN_ID = "0123456789abcdef";
+
+export default Plugin.define({
+  id: PLUGIN_ID,
+  async setup(ctx) {
+    // ---- Disable precedence (design › Disable) -------------------------------
+    // 1. env switch, checked first (before any credential work)
+    if (process.env.SOFTWARE_FACTORY_TRACING_DISABLED === "1") {
+      logInfo("disabled via SOFTWARE_FACTORY_TRACING_DISABLED=1; emitting nothing");
+      return () => {};
+    }
+    // 2. plugin option (object form in opencode.jsonc)
+    if ((ctx.options as { enabled?: unknown }).enabled === false) {
+      logInfo("disabled via plugin option enabled=false; emitting nothing");
+      return () => {};
+    }
+    // 3. opencode plugin control (-software-factory) — handled by
+    //    opencode itself: the plugin is never loaded, so nothing to do here.
+
+    // ---- Dynamic imports under try/catch (fail-open) -------------------------
+    let deps: PluginDeps;
+    try {
+      const [{ resolveCredentials }, { mask }, { createRunTracer }, otel, tracing, sdkNode] =
+        await Promise.all([
+          import("../src/telemetry/credentials.mjs"),
+          import("./masking.ts"),
+          import("./runs.ts"),
+          import("@langfuse/otel"),
+          import("@langfuse/tracing"),
+          import("@opentelemetry/sdk-node"),
+        ]);
+      deps = {
+        resolveCredentials,
+        loadSettings,
+        mask,
+        createRunTracer,
+        LangfuseSpanProcessor: otel.LangfuseSpanProcessor,
+        startObservation: tracing.startObservation as unknown as StartObservationFn,
+        createTraceId: tracing.createTraceId,
+        NodeSDK: sdkNode.NodeSDK,
+      };
+    } catch (error) {
+      logWarn(`tracing dependencies unavailable; plugin disabled for this session (${describe(error)})`);
+      return () => {};
+    }
+
+    // ---- Project configuration (inert outside factory projects) -------------
+    let settings: FactoryTelemetry | null;
+    try {
+      settings = await deps.loadSettings(ctx.location?.directory ?? process.cwd());
+    } catch (error) {
+      logWarn(`invalid .factory/config.json; tracing disabled (${describe(error)})`);
+      return () => {};
+    }
+    if (!settings) return () => {};
+
+    // ---- Credential resolution (fail-open) -----------------------------------
+    const credentials = await deps.resolveCredentials(settings.langfuse, { warn: logWarn });
+    if (!credentials) {
+      // resolveCredentials already logged one value-free WARNING.
+      logInfo("credentials unavailable; plugin disabled for this session");
+      return () => {};
+    }
+
+    // ---- Langfuse SDK setup ---------------------------------------------------
+    const environment = process.env.SOFTWARE_FACTORY_TRACING_ENV ?? settings.langfuse.environment ?? "dev";
+    let sdk: InstanceType<typeof deps.NodeSDK>;
+    try {
+      const spanProcessor = new deps.LangfuseSpanProcessor({
+        // Credentials passed explicitly (never via LANGFUSE_* env — design).
+        publicKey: credentials.publicKey,
+        secretKey: credentials.secretKey,
+        baseUrl: credentials.baseUrl,
+        environment,
+        // The mask callback is fail-closed (masking.ts) and is deliberately
+        // NOT wrapped in a try/catch here — TM-LF-01.
+        mask: ({ data }: { data: unknown }) => deps.mask(data),
+      });
+      sdk = new deps.NodeSDK({ spanProcessors: [spanProcessor] });
+      sdk.start();
+    } catch (error) {
+      logWarn(`Langfuse SDK init failed; plugin disabled for this session (${describe(error)})`);
+      return () => {};
+    }
+
+    // ---- Run/stage state machine ---------------------------------------------
+    const factory = new LangfuseObservationFactory(deps.startObservation);
+    const runTracer = deps.createRunTracer({
+      tracer: factory,
+      createTraceId: deps.createTraceId,
+      environment,
+      project: settings.project,
+      readFirstMessage: (sessionID) => readFirstUserMessage(ctx, sessionID),
+      warn: (message) => logWarn(message),
+    });
+
+    // ---- Hook wiring (every body try/catch — fail-open) ----------------------
+    const registrations: { dispose(): Promise<void> }[] = [];
+    const guard = (fn: () => void | Promise<void>): (() => void | Promise<void>) => async () => {
+      try {
+        await fn();
+      } catch (error) {
+        logError("hook error (swallowed; factory unaffected)", error);
+      }
+    };
+
+    try {
+      registrations.push(
+        await ctx.tool.hook("execute.before", (event) =>
+          guard(() => {
+            // SEC-LF-02 / RC-1 (design › Run and stage detection, item 1):
+            // record the subagent-dispatch tool's input (the handoff text
+            // is the task prompt) so a child session whose first-message
+            // read fails can fall back to it (runs.ts resolveHandoff).
+            // m-0985: opencode 2.4.5 names the dispatch tool `subagent`
+            // (not `task`); both are matched for forward/backward
+            // compatibility.
+            if (event.tool === "subagent" || event.tool === "task") {
+            runTracer.onTaskDispatch({ input: event.input, parentID: event.sessionID, callID: event.id });
+            }
+            runTracer.onToolBefore({
+              sessionID: event.sessionID,
+              callID: event.id,
+              tool: event.tool,
+              input: event.input,
+            });
+          })(),
+        ),
+      );
+      registrations.push(
+        await ctx.tool.hook("execute.after", (event) =>
+          guard(() => {
+            runTracer.onToolAfter({
+              sessionID: event.sessionID,
+              callID: event.id,
+              status: event.status,
+              result: event.status === "completed" ? event.result : undefined,
+              error: event.status === "error" ? event.error : undefined,
+            });
+          })(),
+        ),
+      );
+      registrations.push(
+        await ctx.session.hook("context", (event) =>
+          guard(() => {
+            runTracer.onModelCallStart({
+              sessionID: event.sessionID,
+              model: event.model?.id,
+            });
+          })(),
+        ),
+      );
+      registrations.push(
+        await ctx.session.hook("http.response", (event) =>
+          guard(() => {
+            runTracer.onModelCallEnd({ sessionID: event.sessionID, kind: event.kind });
+          })(),
+        ),
+      );
+    } catch (error) {
+      logWarn(`hook registration failed; tracing degraded (${describe(error)})`);
+    }
+
+    // ---- Event subscription (fail-open) --------------------------------------
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        for await (const event of ctx.event.subscribe({
+          types: [...SUBSCRIBED_EVENT_TYPES],
+          signal: controller.signal,
+        })) {
+          try {
+            await handleEvent(event, runTracer, ctx);
+          } catch (error) {
+            logError("event handler error (swallowed; factory unaffected)", error);
+          }
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          logWarn(`event stream ended (${describe(error)})`);
+        }
+      }
+    })();
+
+    // ---- Cleanup --------------------------------------------------------------
+    return async () => {
+      controller.abort();
+      for (const registration of registrations) {
+        try {
+          await registration.dispose();
+        } catch {
+          // best-effort
+        }
+      }
+      try {
+        await runTracer.shutdown();
+      } catch (error) {
+        logError("run tracer shutdown error", error);
+      }
+      try {
+        await sdk.shutdown();
+      } catch (error) {
+        logError("SDK shutdown error", error);
+      }
+      logInfo("plugin unloaded; traces flushed");
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+interface LangfuseSettings {
+  enabled?: boolean;
+  baseUrl: string;
+  environment?: string;
+  project?: string;
+  credentials: { source: string; secretId?: string; region?: string; profile?: string };
+}
+interface FactoryTelemetry {
+  project: string;
+  langfuse: LangfuseSettings;
+}
+
+/** The project's telemetry settings, or null when this is not an enabled factory project. */
+async function loadSettings(directory: string): Promise<FactoryTelemetry | null> {
+  const { findRoot, loadConfig, slug } = await import("../src/config.mjs");
+  const root = findRoot(directory);
+  if (!root) return null;
+  const config = loadConfig(root);
+  const langfuse = config.telemetry?.langfuse;
+  if (!langfuse?.enabled) return null;
+  return { project: langfuse.project || slug(config.project.name), langfuse };
+}
+
+interface StartObservationOptions {
+  asType?: string;
+  parentSpanContext?: SpanContextLike;
+}
+type StartObservationFn = (
+  name: string,
+  attributes: Record<string, unknown> | undefined,
+  options: StartObservationOptions | undefined,
+) => LangfuseObsLike;
+
+interface PluginDeps {
+  resolveCredentials: (
+    langfuse: LangfuseSettings,
+    options: { warn: (message: string) => void },
+  ) => Promise<{ publicKey: string; secretKey: string; baseUrl: string } | null>;
+  loadSettings: (directory: string) => Promise<FactoryTelemetry | null>;
+  mask: (typeof import("./masking.ts"))["mask"];
+  createRunTracer: (typeof import("./runs.ts"))["createRunTracer"];
+  LangfuseSpanProcessor: new (params: Record<string, unknown>) => unknown;
+  startObservation: StartObservationFn;
+  createTraceId: (seed?: string) => Promise<string>;
+  NodeSDK: new (params: Record<string, unknown>) => { start(): void; shutdown(): Promise<void> };
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
+
+/**
+ * A Langfuse observation handle implementing the runs.ts Observation seam.
+ *
+ * NOTE (m-0983): opencode loads this plugin through Node's strip-only
+ * TypeScript loader, which rejects TS parameter properties
+ * (`ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`). Every class here must therefore
+ * use explicit field declarations + constructor assignment — never
+ * parameter properties, enums, namespaces or decorators.
+ */
+class LangfuseObservationHandle {
+  private readonly obs: LangfuseObsLike;
+
+  constructor(obs: LangfuseObsLike) {
+    this.obs = obs;
+  }
+
+  update(fields: { input?: unknown; output?: unknown; metadata?: Record<string, unknown> }): void {
+    const attributes: Record<string, unknown> = {};
+    if (fields.input !== undefined) attributes.input = fields.input;
+    if (fields.output !== undefined) attributes.output = fields.output;
+    if (fields.metadata !== undefined) attributes.metadata = fields.metadata;
+    this.obs.update(attributes);
+  }
+
+  end(): void {
+    this.obs.end();
+  }
+
+  spanContext(): SpanContextLike {
+    return this.obs.otelSpan.spanContext();
+  }
+}
+
+/** ObservationFactory backed by Langfuse startObservation (explicit parenting). */
+class LangfuseObservationFactory {
+  private readonly startObservation: StartObservationFn;
+
+  constructor(startObservation: StartObservationFn) {
+    this.startObservation = startObservation;
+  }
+
+  openStageSegment(params: {
+    name: string;
+    traceId: string;
+    tags: string[];
+    metadata: Record<string, unknown>;
+  }): LangfuseObservationHandle {
+    const span = this.startObservation(
+      params.name,
+      { metadata: params.metadata },
+      {
+        asType: "span",
+        // Deterministic trace id: the documented predetermined-trace-id pattern.
+        parentSpanContext: { traceId: params.traceId, spanId: PLACEHOLDER_PARENT_SPAN_ID, traceFlags: 1 },
+      },
+    );
+    // Trace tags: the OTel string-array attribute propagateAttributes itself uses.
+    span.otelSpan.setAttribute("langfuse.trace.tags", params.tags);
+    return new LangfuseObservationHandle(span);
+  }
+
+  openChild(
+    parent: LangfuseObservationHandle,
+    params: { name: string; asType: string; model?: string; input?: unknown; metadata?: Record<string, unknown> },
+  ): LangfuseObservationHandle {
+    const attributes: Record<string, unknown> = {};
+    if (params.input !== undefined) attributes.input = params.input;
+    if (params.metadata !== undefined) attributes.metadata = params.metadata;
+    if (params.model !== undefined) attributes.model = params.model;
+    const child = this.startObservation(params.name, attributes, {
+      asType: params.asType,
+      // Explicit parenting via the parent's OTel span context (works for every
+      // observation type — LangfuseAgent/Tool/Generation lack .startObservation).
+      parentSpanContext: parent.spanContext(),
+    });
+    return new LangfuseObservationHandle(child);
+  }
+}
+
+/** Read a session's first user message (the handoff text) for runs.ts. */
+async function readFirstUserMessage(
+  ctx: { session: { context(input: { sessionID: string }): Promise<readonly { type?: string; text?: string }[]> } },
+  sessionID: string,
+): Promise<string | null> {
+  try {
+    const messages = await ctx.session.context({ sessionID });
+    for (const message of messages) {
+      if (message.type === "user" && typeof message.text === "string") return message.text;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Read a session's last message text (the subagent's final handoff) best-effort. */
+async function readLastMessageText(
+  ctx: { session: { context(input: { sessionID: string }): Promise<readonly { type?: string; text?: string }[]> } },
+  sessionID: string,
+): Promise<string | undefined> {
+  try {
+    const messages = await ctx.session.context({ sessionID });
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i];
+      if (message && typeof message.text === "string" && message.text.length > 0) return message.text;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+type RunTracerLike = {
+  onChildSessionCreated(event: { sessionID: string; parentID: string; handoffText?: string }): Promise<void>;
+  onSessionEnd(event: { sessionID: string; reason: "idle" | "error" | "deleted"; output?: string }): void;
+  onUsage(event: { sessionID: string; tokens?: unknown; cost?: unknown }): void;
+};
+
+type CtxLike = {
+  session: { context(input: { sessionID: string }): Promise<readonly { type?: string; text?: string }[]> };
+};
+
+/** Dispatch one subscribed event into the run tracer (fail-open at the caller). */
+async function handleEvent(event: { type: string; data?: Record<string, unknown> }, runTracer: RunTracerLike, ctx: CtxLike): Promise<void> {
+  const data = event.data ?? {};
+  const sessionID = typeof data.sessionID === "string" ? data.sessionID : undefined;
+  switch (event.type) {
+    case "session.created": {
+      const parentID = typeof data.parentID === "string" ? data.parentID : undefined;
+      // Only child sessions (dispatched subagents) are traced.
+      if (sessionID && parentID) {
+        await runTracer.onChildSessionCreated({ sessionID, parentID });
+      }
+      return;
+    }
+    case "session.idle":
+    case "session.execution.failed":
+    case "session.deleted": {
+      if (!sessionID) return;
+      const reason = event.type === "session.idle" ? "idle" : event.type === "session.deleted" ? "deleted" : "error";
+      const output = await readLastMessageText(ctx, sessionID);
+      runTracer.onSessionEnd({ sessionID, reason, output });
+      return;
+    }
+    case "session.usage.updated": {
+      if (!sessionID) return;
+      runTracer.onUsage({
+        sessionID,
+        tokens: data.tokens,
+        cost: data.cost,
+      });
+      return;
+    }
+    default:
+      // Unsubscribed/unknown type — ignored (over-subscription is safe).
+      return;
+  }
+}

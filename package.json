@@ -1,0 +1,54 @@
+{
+  "name": "software-factory",
+  "version": "0.1.0",
+  "description": "An OpenSpec-driven software factory for opencode: specialist agents, a collaboration board, cooperative run controls, Langfuse tracing and a mission-control dashboard. Add it to any project.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "private": true,
+  "bin": {
+    "software-factory": "bin/software-factory.mjs"
+  },
+  "exports": {
+    ".": "./plugin/index.ts",
+    "./server": "./plugin/index.ts",
+    "./config": "./src/config.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "templates",
+    "plugin/*.ts",
+    "docs",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs && vitest run --root plugin",
+    "test:cli": "node --test test/*.test.mjs",
+    "test:plugin": "vitest run --root plugin",
+    "coverage": "node --test --experimental-test-coverage test/*.test.mjs",
+    "typecheck": "tsc -p plugin --noEmit && tsc --noEmit --allowJs --checkJs --allowImportingTsExtensions --target esnext --module nodenext --skipLibCheck bin/*.mjs src/*.mjs src/*/*.mjs",
+    "lint": "eslint .",
+    "format": "prettier --write ."
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.4.5",
+    "@langfuse/otel": "^6.2.0",
+    "@langfuse/tracing": "^6.2.0",
+    "@opentelemetry/sdk-node": ">=0.202.0 <0.300.0"
+  },
+  "optionalDependencies": {
+    "@aws-sdk/client-secrets-manager": "^3.1185.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "eslint": "^9.39.0",
+    "globals": "^16.5.0",
+    "prettier": "^3.6.2",
+    "typescript": "~5.9.0",
+    "vitest": "^3.2.4"
+  }
+}

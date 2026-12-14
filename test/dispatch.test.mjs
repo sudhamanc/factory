@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdirSync, mkdtempSync, writeFileSync, rmdirSync, unlinkSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { features, buildTasks } from '../src/dispatch.mjs';
+import { dispatch, reservations, verifyBranch } from '../src/cli/dispatch.mjs';
+import { rows } from '../src/dashboard/plan.mjs';
+import { project } from '../src/dashboard/state.mjs';
+import { DEFAULTS } from '../src/config.mjs';
+import { render } from '../src/render.mjs';
+
+const roadmap = [
+  '| 1 | add-api | API | api | - | demo | planned | src/api, package.json |',
+  '| 2 | add-ui | UI | ui | - | demo | planned | web |',
+  '| 3 | add-app | App | app | - | demo | planned | src/API/other.js |',
+  '| 4 | add-other | Other | api | - | demo | planned | src/other |',
+  '| 5 | add-search | Search | search | 1, 2 | demo | planned | src/search |',
+].join('\n');
+const track = (text = roadmap) => ({ name: 'launch', changes: rows(text, 'launch') });
+const plan = (text, options) => features([track(text)], 'launch', options);
+
+test('ready work excludes path and capability collisions, dependencies and overflow', () => {
+  const result = plan();
+  assert.deepEqual(result.ready.map((c) => c.id), ['add-api', 'add-ui']);
+  assert.deepEqual(result.waiting.map((c) => c.id), ['add-app', 'add-other', 'add-search']);
+  assert.equal(plan(roadmap, { limit: 1 }).ready.length, 1);
+  assert.equal(plan(roadmap, { claims: result.ready }).ready.length, 0);
+  assert.equal(plan(roadmap.replace('src/api, package.json', '-')).ready.length, 1);
+  assert.throws(() => plan(roadmap, { limit: Infinity }), /limit/);
+});
+
+test('require integration and archive evidence and reject invalid dependencies', () => {
+  const text = roadmap.replace('planned', 'done').replace('planned', 'done');
+  const archived = new Set(['add-api', 'add-ui']);
+  assert.ok(plan(text).waiting.some((r) => r.id === 'add-search'));
+  assert.ok(plan(text, { archived }).ready.some((r) => r.id === 'add-search'));
+  for (const dep of ['5', '99999999999999999-99999999999999999', 'missing', '9 (independent)']) {
+    const result = plan(roadmap.replace('1, 2', dep));
+    assert.match(result.waiting.at(-1).reason, /cycle|range|reference/);
+  }
+  assert.match(plan(roadmap.replace('src/api', '../outside')).waiting[0].reason, /Invalid/);
+});
+
+const tasks = [
+  '## 1. Domain (parallel)',
+  '- [ ] 1.1 [backend-developer] [files: src/a.js] A — verify: unit',
+  '- [ ] 1.2 [backend-developer] [files: src/b.js] B — verify: unit',
+  '- [ ] 1.3 [backend-developer] [files: src/a.js] C — verify: unit',
+  '## 2. UI (parallel)',
+  '- [ ] 2.1 [frontend-developer] [files: web/ui.js] UI — verify: unit',
+  '## 3. Integration',
+  '- [ ] 3.1 [backend-developer] [files: src/int.js] Join — verify: integration',
+  '## 4. Tests',
+  '- [ ] 4.1 [test-engineer] Final tests',
+].join('\n');
+
+test('build batches split one role, defer conflicts and enforce group barriers', () => {
+  const result = buildTasks(tasks, DEFAULTS, 'src, web');
+  assert.deepEqual(result.ready.map((r) => r.id), ['1.1', '1.2', '2.1']);
+  assert.deepEqual(result.deferred, ['1.3']);
+  assert.equal(buildTasks(tasks, DEFAULTS, 'src, web', 1).ready.length, 1);
+  assert.equal(buildTasks(tasks.replaceAll('[ ]', '[x]'), DEFAULTS).ready.length, 0);
+  assert.throws(() => buildTasks(tasks.replace('src/a.js', 'web/a.js'), DEFAULTS), /owner|backend/);
+  assert.throws(() => buildTasks(tasks, DEFAULTS, 'src'), /feature scope/);
+  assert.throws(() => buildTasks(tasks.replace('1.2', '1.1'), DEFAULTS), /Duplicate/);
+  assert.throws(() => buildTasks(tasks.replace('backend-developer', 'factory'), DEFAULTS), /owner/);
+  assert.throws(() => buildTasks(tasks.replace('src/a.js', 'src/../a.js'), DEFAULTS), /relative/);
+});
+
+test('claims persist across retries, surface on the dashboard and release exactly once', (t) => {
+  const root = mkdtempSync(join(import.meta.dirname, '.dispatch-'));
+  const dirs = new Set(), files = [];
+  const dir = (path) => {
+    if (path === root || dirs.has(path)) return;
+    dir(dirname(path));
+    mkdirSync(path);
+    dirs.add(path);
+  };
+  function put(rel, content) {
+    const file = join(root, rel);
+    dir(dirname(file));
+    writeFileSync(file, content, { flag: 'wx' });
+    files.push(file);
+  }
+  const config = { ...DEFAULTS, openspec: 'openspec' };
+  t.after(() => {
+    const db = join(root, config.paths.state, 'dispatch.sqlite');
+    if (existsSync(db)) unlinkSync(db);
+    for (const file of files) unlinkSync(file);
+    for (const path of [...dirs].reverse()) rmdirSync(path);
+    rmdirSync(root);
+  });
+  dir(join(root, config.paths.state));
+  dir(join(root, config.paths.changes));
+  put('docs/roadmap/launch.md', roadmap);
+  const run = (opts) => dispatch(root, config, 'launch', opts);
+  assert.equal(run().ready.length, 2);
+  assert.throws(() => run({ claim: true }), /standards/);
+  for (const doc of ['README.md', 'AGENTS.md', 'docs/architecture/brief.md']) put(doc, '# Demo');
+  for (const skill of ['architecture-brief', 'openspec-propose', 'openspec-archive-change'])
+    put('.opencode/skills/' + skill + '/SKILL.md', '# Demo');
+  const { ready } = run({ claim: true });
+  assert.equal(ready.length, 2);
+  assert.equal(run({ claim: true }).ready.length, 0);
+  const claims = reservations(root, config.paths);
+  const view = project([{ key: 'main', tracks: [track()], messages: [], logs: [] }], [], claims);
+  assert.equal(view.cards.filter((c) => c.state === 'In progress').length, 2);
+  assert.ok(!JSON.stringify(view).includes(ready[0].claim));
+  assert.deepEqual(run({ release: ready[0].claim }), { released: ready[0].id });
+  assert.throws(() => run({ release: ready[0].claim }), /released/);
+  assert.equal(run().ready[0].id, ready[0].id);
+});
+
+test('pre-merge check binds review to current target, exact head and approved diff', () => {
+  const target = 'a'.repeat(40);
+  const head = 'b'.repeat(40);
+  const inputs = {
+    'rev-parse': head,
+    status: '',
+    'merge-base': target,
+    diff: [
+      'src/api/report.js',
+      '.factory/board/messages/m-0001.json',
+      'openspec/changes/archive/2026-12-01-add-api/tasks.md',
+      'openspec/specs/api/spec.md',
+      '',
+    ].join('\0'),
+  };
+  const check = (changes = {}) => verifyBranch('.', track().changes[0], DEFAULTS, target,
+    (_, op) => ({ ...inputs, ...changes })[op]);
+  assert.deepEqual(check(), { id: 'add-api', head, target, files: 4 });
+  assert.throws(() => check({ status: '?? unknown' }), /outstanding/);
+  assert.throws(() => check({ 'merge-base': head }), /behind/);
+  assert.throws(() => check({ diff: 'web/ui.js' }), /scope/);
+  assert.throws(() => check({ diff: 'openspec/specs/ui/spec.md' }), /capability/);
+  assert.throws(() => check({ diff: 'openspec/changes/add-ui/tasks.md' }), /another change/);
+  assert.throws(() => check({ diff: '.factory/config.json' }), /relative/);
+});
+
+test('dashboard and scheduler agree on ready features and waiting reasons', () => {
+  const queue = plan();
+  const view = project([{ key: 'one', tracks: [track()], messages: [], logs: [] }]);
+  assert.deepEqual(view.cards.filter((c) => c.state === 'Ready to start').map((c) => c.id), queue.ready.map((c) => c.id));
+  for (const item of queue.waiting) assert.equal(view.cards.find((c) => c.id === item.id).next, item.reason);
+});
+
+test('rendered roles require the standards gate, dispatch protocol and one checklist writer', () => {
+  const prompts = render(import.meta.dirname, DEFAULTS);
+  for (const body of prompts.values()) assert.doesNotMatch(body, /\{\{|\}\}/);
+  const director = prompts.get('agents/factory.md');
+  assert.doesNotMatch(director, /action: "\*"/);
+  assert.match(director, /action: "subagent"\n    resource: "product-analyst"\n    effect: allow/);
+  assert.match(director, /action: "read"\n    resource: "\*\.env"\n    effect: deny/);
+  assert.match(director, /standards --before-brief/);
+  assert.match(director, /dispatch <initiative-id> --claim/);
+  assert.match(director, /--build <id>/);
+  assert.match(prompts.get('agents/backend-developer.md'), /resource: "git push \*"\n    effect: deny/);
+  assert.match(prompts.get('agents/solution-architect.md'), /architecture-brief/);
+});

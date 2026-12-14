@@ -1,0 +1,97 @@
+# Configuration
+
+Everything project-specific lives in `.factory/config.json` (plus optional `.factory/roles/*.md`). Run `software-factory sync` after any change; generated agents are never edited by hand.
+
+```jsonc
+{
+  "factoryVersion": "0.1.0",
+  "project": {
+    "name": "Acme Shop",                    // shown in prompts and the dashboard
+    "context": ["docs/architecture.md"]     // extra documents every agent reads (AGENTS.md is automatic)
+  },
+  "cli": "software-factory",                // how agents call the factory CLI
+  "openspec": "npx -y @fission-ai/openspec@latest",
+  "paths": {
+    "changes": "openspec/changes",
+    "roadmaps": "docs/roadmap",
+    "board": ".factory/board/messages",
+    "state": ".factory/state",               // local run ledger; keep git-ignored
+    "docs": "docs",
+    "tests": "tests",
+    "contracts": "contracts"
+  },
+  "stages": { "threatModel": true, "docs": true, "deploy": false },
+  "loops": { "test": 3, "review": 2, "design": 2 },
+  "coverage": 80,
+  "approvals": ["git push *", "git reset --hard *", "git clean *", "rm -rf *"],
+  "deny": ["sudo *"],
+  "developers": {
+    "backend-developer": {
+      "title": "Senior Backend Engineer",
+      "description": "Implements assigned backend tasks with unit tests.",
+      "writes": ["src/**", "package.json", "package-lock.json"],
+      "checks": ["npm run lint", "npm run test"],
+      "skills": [],
+      "color": "#16a34a"
+    }
+  },
+  "roles": {
+    "test-engineer":   { "writes": ["tests/**", "**/*.test.*"], "checks": ["npm test -- --coverage"] },
+    "devops-engineer": { "writes": ["infra/**", ".github/**"], "checks": ["npx cdk synth"] }
+  },
+  "telemetry": {
+    "langfuse": {
+      "enabled": false,
+      "baseUrl": "https://us.cloud.langfuse.com",
+      "environment": "dev",
+      "project": "acme-shop",                // trace tag; defaults to a slug of project.name
+      "credentials": { "source": "env" }
+    }
+  }
+}
+```
+
+Omitted fields take the defaults shown in `src/config.mjs`. Objects merge with the defaults; arrays replace them. `developers` replaces the default developer roles entirely.
+
+## Developer roles
+
+Each key under `developers` becomes an agent rendered from one shared developer template. Add as many as the project needs (`mobile-developer`, `data-engineer`, `ml-engineer` …). Ids are lowercase kebab-case and can't reuse a core role id.
+
+| Field | Effect |
+|---|---|
+| `writes` | Path globs the agent may edit. Everything else is denied. `**` and `*` both match across `/`; a leading `**/` also matches at the root. |
+| `checks` | Commands the agent must pass before ticking a task. Empty means "the commands documented in AGENTS.md". |
+| `skills` | opencode skills the agent loads first. |
+| `title`, `description`, `color` | Persona and display. |
+
+The planner assigns each task to the role whose write scope covers its files, so keep scopes disjoint where you can.
+
+## Core roles
+
+`product-analyst`, `solution-architect`, `technical-designer`, `security-reviewer`, `delivery-planner`, `test-engineer`, `code-reviewer`, `tech-writer` and `devops-engineer` always exist (tech-writer only while `stages.docs` is on). Under `roles.<id>` you can set `writes`, `checks` and `skills`. Every role also gets its change-record paths (for example `tasks.md` and `factory/*`) automatically.
+
+## Role overlays
+
+`.factory/roles/<role-id>.md` is appended to that agent's prompt under "Project-specific guidance". Use it for domain rules (`product-analyst`), API conventions (`technical-designer`), framework idioms (developers) or the deploy procedure (`devops-engineer`).
+
+## Stages
+
+| Flag | When off |
+|---|---|
+| `threatModel` | No threat-model stage; the security reviewer still reviews code. |
+| `docs` | No tech-writer agent or docs stage. |
+| `deploy` | No deploy stage or destroy mode (default). Turn it on and describe the deploy and teardown commands in the `devops-engineer` overlay. |
+
+## Approvals and denials
+
+The director can dispatch configured specialists and Explore. Direct edits are limited to task checklists, roadmap status and archived spec updates. Generated permissions deny direct reads and edits of common environment and private key files. Git commits, pushes, merges, rebases, worktree creation and PR mutations use approval rules for the director and deny rules for specialists. These [OpenCode permissions](https://opencode.ai/docs/permissions/) govern matching tool calls. Keep branch protection, CI checks and credential isolation in place.
+
+`approvals` become `ask` rules and `deny` become `deny` rules on every agent's shell permissions, so these commands always need a human or never run. Add your deploy commands, for example `"*cdk* deploy*"`, `"terraform apply*"`, `"kubectl apply*"`.
+
+## Telemetry
+
+See [Telemetry](telemetry.md). Credentials come from the environment (`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`) or from AWS Secrets Manager:
+
+```json
+{ "source": "aws-secrets-manager", "secretId": "acme/langfuse", "region": "us-east-2", "profile": "my-profile" }
+```

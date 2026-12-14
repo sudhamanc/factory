@@ -1,0 +1,73 @@
+# How the factory works
+
+## Pipeline
+
+```mermaid
+flowchart LR
+  I[Intake] --> F[Project standards and architecture brief] --> S[Feature roadmap] --> R[Requirements] --> H[HLD] --> L[LLD] --> T[Threat model] --> P[Plan]
+  P --> B[Build] --> Q[Test] --> V[Code + security review] --> D[Docs] --> X[Deploy] --> A[Archive]
+  Q -- defects --> B
+  V -- findings --> B
+```
+
+| Stage | Agent | Output | Gate |
+|---|---|---|---|
+| Scope | product-analyst | one row per feature in `docs/roadmap/` | PASS |
+| Requirements | product-analyst | `proposal.md`, `specs/**` | `openspec validate --strict` |
+| HLD | solution-architect | `design.md` › High-level design, ADRs | PASS |
+| LLD | technical-designer | `design.md` › Detailed design, contracts | contracts exist |
+| Threat model* | security-reviewer | `factory/threat-model.md` | PASS (≤ 2 cycles) |
+| Plan | delivery-planner | `tasks.md` with `[owner]` and `verify:` per task | validate, owners |
+| Build | developer roles, devops | code, unit tests, verified task ids | all build tasks ticked |
+| Test | test-engineer | tests, `factory/test-report.md` | every scenario traced, coverage (≤ 3 cycles) |
+| Review | code-reviewer + security-reviewer | `review-code.md`, `review-security.md` | both PASS (≤ 2 cycles) |
+| Docs* | tech-writer | READMEs, runbooks, demo script, changelog | PASS |
+| Deploy* | devops-engineer | `factory/deploy-report.md` | smoke green, or skip/decline recorded |
+| Archive | factory | archived change, roadmap `done` | Definition of Done |
+
+\* configurable in `stages`.
+
+## Parallel delivery
+
+The product analyst splits the requirement into demoable features before design. Even a single atomic outcome gets a roadmap row. Each feature is one OpenSpec change. The director dispatches OpenCode subagents. The CLI selects and reserves work locally. It does not launch agents, create branches or contact GitHub.
+
+1. Preview the [roadmap](dashboard.md) from one coordinator checkout with `software-factory dispatch launch` for `docs/roadmap/launch.md`. Use lowercase kebab-case ids, comma-separated capability names, explicit dependencies and a final `Writes` column of literal project-relative files or directory prefixes. Include shared contracts, tests and lockfiles. A missing scope requires exclusive access.
+2. After the standards gate, `software-factory dispatch launch --claim --limit 4` reserves independent features in one SQLite transaction. Limits are 1–16, default 4. Only the new ready set may start. Active features and existing reservations consume slots. Missing archive evidence, dependency cycles, path overlaps and shared capabilities prevent unsafe dispatch. The director separately limits active calls across features.
+3. For each feature use a dedicated [Git worktree](https://git-scm.com/docs/git-worktree) on `change/<id>` from an approved base containing the plan and project standards. Verify the target checkout before every assignment. Keep gate commands and roadmap edits in the coordinator. If worktrees cannot be isolated, use a limit of one.
+4. In the feature checkout, `software-factory dispatch launch --build add-export` validates the branch and task plan. A build task looks like `- [ ] 1.1 [backend-developer] [files: src/export.js, src/export.test.js] Export CSV (req: export) — verify: unit tests`. Use numbered groups. Consecutive groups marked `(parallel)` can share a batch. Even one specialist can take several independent assignments. Only the director checks off verified work. Recompute after each batch.
+5. Require explicit approval for Git writes and GitHub actions. Use one reviewed PR per feature. In its checkout, run `software-factory dispatch launch --verify add-export <target-sha>` with the latest full target commit SHA. This read-only check requires the feature branch, a clean checkout, an up-to-date base and a nonempty diff inside the declared scope. It returns the exact head for review. Verify the target and PR head again before integration. Run required checks against the latest integration base using the [GitHub merge queue](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-a-pull-request-with-a-merge-queue) where configured. Otherwise integrate one PR at a time and retest when the base changes. Stop and replan if actual edits exceed declared scope.
+
+Reservations persist in the coordinator's ignored state directory. All directors must use the same checkout. After interruption, preview the roadmap and reconcile each current claim against its worktree, session and gate. A timeout never authorizes a second writer. Once integrated, verify the archive in the coordinator, mark the row `done`, and run `software-factory dispatch launch --release <claim-uuid>`. For canceled work, stop all writers before releasing and reconcile any remaining active change. Releasing alone does not complete a feature.
+
+## Handoffs
+
+The factory sends each agent a `FACTORY HANDOFF` block (change, stage, role, goal, inputs, assigned task ids, exit criteria, open board threads). Every agent ends with a fenced `handoff` block: `PASS`, `CHANGES_REQUESTED` (with issues and owners), `FAIL` or `BLOCKED` (with questions for the human). Agents never ask the human directly; only the factory does.
+
+## Board
+
+`software-factory board` is a file-backed, threaded message board (`.factory/board/messages/m-NNNN.json`, included in the feature review). Kinds: `question`, `challenge`, `red-flag`, `review-request`, `answer`, `decision`, `status`, `message`. Actionable kinds move `open → acked → fixed → verified → closed`, and only the raiser verifies and closes. The factory refuses a handoff while a thread addressed to that agent is unanswered.
+
+```bash
+software-factory board threads --open --to backend-developer
+software-factory board post --author code-reviewer --kind challenge --subject "@backend-developer: unbounded query" --refs src/orders.ts:42 --change add-x --severity major --owner backend-developer
+software-factory board reply --id m-0012 --author backend-developer --kind answer --body "Paginated in a1b2c3d"
+software-factory board fix m-0012 --by backend-developer
+software-factory board verify m-0012 --by code-reviewer && software-factory board close m-0012 --by code-reviewer
+```
+
+## Factory log
+
+`openspec/changes/<id>/factory/log.md` records every stage transition (`## n. stage · agent · STATUS · timestamp`). The dashboard's Kanban reads the last entry. Always write it through the CLI:
+
+```bash
+software-factory log --change add-x --stage test --agent test-engineer --status PASS --summary "12/12 scenarios traced"
+software-factory log check           # flags changes whose log lags git or board activity
+```
+
+## Run controls (gates)
+
+The orchestrator registers each dispatch in a local SQLite ledger (`.factory/state/controls.sqlite`) and checks it before and after every dispatch. From the dashboard you can pause a run (it stops at the next checkpoint), resume it, or retry a failed test or review within its loop budget. Retries carry a one-time dispatch id so a retry can't run twice. Deploys are never retried automatically.
+
+## Worktrees
+
+Run several changes in parallel git worktrees. The board allocates message ids across all worktrees, the log checker scans them all, and the dashboard merges them into one view with a source label per worktree.
