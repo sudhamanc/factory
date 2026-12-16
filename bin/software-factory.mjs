@@ -29,9 +29,13 @@ Daily use
   lessons list [--role <id>] [--change <id>]  Inspect lessons in the coordinator
   lessons retract <id>              Withdraw a lesson using {"reason":"…"} on stdin
   gate <operation> <run> …         Cooperative pause/resume/retry checkpoints
+  diagnose <change> [--json]       Read-only run diagnosis with cited log, board, gate and evidence records
+  intake check <docs/requirements/x.md>    Show whether a human confirmed the document's current content
+  intake confirm <docs/requirements/x.md>  Record your confirmation (run it yourself; agents are denied)
   telemetry check                  Verify Langfuse credentials and connectivity
 
-Then, in opencode:  /factory <requirement>   /factory-status   /factory-resume <change-id>
+Then, in opencode:  /factory-intake <idea>   /factory <requirement>   /factory-status
+                    /factory-resume <change-id>   /factory-diagnose <change-id> <what went wrong>
 `;
 
 const flag = (args, name) => args.includes(`--${name}`);
@@ -150,6 +154,12 @@ Next steps
       return (await import('../src/cli/handoff.mjs')).evidence(args);
     case 'gate':
       return (await import('../src/cli/gate.mjs')).main(args);
+    case 'diagnose': {
+      const { featureCheckout } = await import('../src/cli/handoff.mjs');
+      return (await import('../src/diagnose.mjs')).main(args, { project, featureCheckout });
+    }
+    case 'intake':
+      return (await import('../src/intake.mjs')).main(args, { project });
     case 'telemetry': {
       const { root, config } = project();
       const { provider } = await import('../src/dashboard/telemetry.mjs');

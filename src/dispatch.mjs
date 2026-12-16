@@ -104,7 +104,8 @@ export function validateTasks(text, config, writes, { change, checkPath } = {}) 
   const scope = writes && writes !== '-' ? paths(writes) : null;
   const { changes, board, roadmaps, state, docs } = config.paths;
   const reserved = keys([
-    changes, posix.join(posix.dirname(changes), 'specs'), posix.join(docs, 'architecture/brief.md'), board, roadmaps, state,
+    changes, posix.join(posix.dirname(changes), 'specs'), posix.join(docs, 'architecture/brief.md'),
+    posix.join(docs, 'requirements'), board, roadmaps, state,
   ]);
   const seen = new Set();
   const groups = [];

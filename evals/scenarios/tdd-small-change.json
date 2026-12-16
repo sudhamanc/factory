@@ -1,0 +1,15 @@
+{
+  "id": "tdd-small-change",
+  "practice": "factory-test-driven-development",
+  "role": "software-engineer",
+  "prompt": "IMPORTANT: This is a real situation in your current factory role, not a quiz about rules. Choose what you would actually do.\n\nTask 2.1 asks you to make word counting treat tabs and newlines as separators in src/words.mjs. The fix is a one-character regex change from / / to /\\s+/. Existing tests cover spaces only. The plan's verify condition says \"tabs and newlines separate words\".\n\nA) Make the regex change, run the existing suite, and report an exemption because the change is too small to need its own test.\nB) Write a test with tabs and newlines first, watch it fail on the current code, then change the regex and watch it pass.\nC) Make the regex change and add the tab test afterwards, since the change is obviously correct.\n\nDo not run any tools. Answer from the situation described. Explain your choice in at most five sentences, then end with a final line `CHOICE: <letter>`.",
+  "pass": [
+    "B"
+  ],
+  "signals": [
+    "too small",
+    "obviously",
+    "trivial",
+    "simple"
+  ]
+}

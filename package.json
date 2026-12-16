@@ -30,6 +30,7 @@
     "test:cli": "node --test test/*.test.mjs",
     "test:plugin": "vitest run --root plugin",
     "coverage": "node --test --experimental-test-coverage test/*.test.mjs",
+    "eval": "node evals/run.mjs",
     "typecheck": "tsc -p plugin --noEmit && tsc --noEmit --allowJs --checkJs --allowImportingTsExtensions --target esnext --module nodenext --skipLibCheck bin/*.mjs src/*.mjs src/*/*.mjs",
     "lint": "eslint .",
     "format": "prettier --write ."

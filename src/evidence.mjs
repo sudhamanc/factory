@@ -107,7 +107,7 @@ export function recordResult(root, config, result) {
   const pass = status === 'PASS';
   // Each accepted downstream result requires the current validation. Always
   // record negative verdicts so they can supersede earlier approvals.
-  const validation = pass && !['brief', 'scope', 'requirements'].includes(stage)
+  const validation = pass && !['brief', 'scope', 'intake', 'requirements'].includes(stage)
     ? requireValidation(root, config, change) : null;
   if (pass && stage === 'test' && result.validationRun !== validation.key)
     throw Error('Test must reference the current validation run');
@@ -134,7 +134,18 @@ export function recordResult(root, config, result) {
       if (parent !== result.testRun) throw Error('Review must reference the current test run');
     }
     db.prepare('INSERT INTO results VALUES (?,?,?,?,?,?)').run(key, stage, status, digest, report, parent);
-    return { key, change, stage, status, digest };
+    // Keep practice evidence as identifiers and paths only. Reasons and
+    // failure messages stay in the handoff and the factory log.
+    const claims = stage !== 'build' ? [] : [
+      ...(result.tdd || []).map((e) => [Object.hasOwn(e, 'exempt') ? 'exempt' : 'tdd', e.id, e.test ?? null]),
+      ...(result.rootCause || []).map((e) => ['root-cause', e.id, e.file]),
+    ];
+    if (claims.length) {
+      db.exec('CREATE TABLE IF NOT EXISTS practices (key TEXT, kind TEXT, item TEXT, path TEXT)');
+      const insert = db.prepare('INSERT INTO practices VALUES (?,?,?,?)');
+      for (const [kind, item, path] of claims) insert.run(key, kind, item, path);
+    }
+    return { key, change, stage, status, digest, ...(claims.length ? { practices: claims.length } : {}) };
   });
 }
 

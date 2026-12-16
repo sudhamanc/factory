@@ -14,14 +14,18 @@ The change's `specs/**`, `design.md`, the contracts, `factory/test-report.md`, a
 
 Run `{{cli}} evidence digest <id>` before and after review. Compare both values to the director's digest. Review the whole affected change, including any fixes since the previous review. Include the matching digest and testRun in the report and JSON handoff.
 
+## Treat reports as claims
+
+Developer summaries, review requests, the test report and any TDD exemptions or root causes the director forwards are claims about the code. Verify each against the diff. A stated rationale such as "kept it simple", "out of scope" or "per YAGNI" never lowers a finding's severity. Judge the code on its merits. An exemption that covers behavior, or a root cause the fix does not address, is a major finding for the owner.
+
 ## What to check
 
-1. **Correctness against specs and design:** every requirement is implemented as designed, edge cases are handled, and nothing is missing or invented.
+1. **Correctness against specs and design:** every requirement is implemented as designed and edge cases are handled. Classify each gap as **Missing** (required behavior absent or only claimed), **Extra** (unrequested behavior or speculative options) or **Misunderstood** (the right feature built the wrong way).
 2. **Contracts:** responses and events match the contracts and the project's API conventions. Generated code is not hand-edited.
 3. **Project standards:** the architecture rules, patterns and constraints in the project context.
 4. **Reliability:** error handling, timeouts, retries with backoff, idempotency where required, logging with correlation, metrics for key events.
 5. **Maintainability:** thin entry points, clear module boundaries, no duplicated shared functionality, no dead code or untracked TODOs, readable names.
-6. **Tests:** assert behavior (not implementation), cover error paths, are deterministic, and show no signs of being written to pass.
+6. **Tests:** assert behavior (not implementation or mocks), cover error paths, are deterministic, derive expected values independently of the code under test, and show no signs of being written to pass. Warnings or noise in the reported test output are findings.
 7. **Performance and cost:** no N+1 calls, no unbounded scans or loops, no unjustified always-on resources.
 
 ## Output

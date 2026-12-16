@@ -4,9 +4,10 @@ import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmdirSync, unlinkSync } from 'node:fs';
 import { gate } from '../src/dashboard/control.mjs';
-import { DEFAULTS } from '../src/config.mjs';
+import { DEFAULTS, PRACTICES, merge } from '../src/config.mjs';
+import { DatabaseSync } from 'node:sqlite';
 import { implementationDigest, reports, requireEvidence } from '../src/evidence.mjs';
-import { acceptHandoff, validateHandoff } from '../src/cli/handoff.mjs';
+import { acceptHandoff, checkPracticeEvidence, validateHandoff } from '../src/cli/handoff.mjs';
 import { dispatch } from '../src/cli/dispatch.mjs';
 import { specDigest, sourceHash } from '../src/spec-validation.mjs';
 
@@ -15,7 +16,8 @@ const base = 'openspec/changes/' + change + '/';
 const data = (run, fields) => ({
   run, attempt: 1, stage: 'build', change, assigned: '1.1', agent: 'backend-developer', status: 'PASS',
   summary: 'Verified task', checks: [{ name: 'unit suite', result: 'PASS' }],
-  issues: [], questions: [], threads: [], next: 'factory', artifacts: [], changed: ['src/slug.js'], ...fields,
+  issues: [], questions: [], threads: [], next: 'factory', artifacts: [], changed: ['src/slug.js'],
+  tdd: [{ id: '1.1', exempt: 'Fixture task without behavior' }], ...fields,
 });
 
 const source = 'docs/requirements.md';
@@ -45,6 +47,7 @@ function fixture(t, active = true, approve = true) {
     files.add(join(directory, 'controls.sqlite'));
     files.add(join(directory, 'spec-validation-' + change + '.sqlite'));
     files.add(join(directory, 'evidence-' + change + '.sqlite'));
+    files.add(join(directory, 'evidence-intake.sqlite'));
     const dirs = new Set();
     for (const file of files) {
       if (existsSync(file)) unlinkSync(file);
@@ -56,7 +59,7 @@ function fixture(t, active = true, approve = true) {
   write('src/slug.js', 'export const format = () => 1;');
   write(source, 'Editors need distinct article URLs. Blank titles are rejected.');
   for (const name of ['README.md', 'AGENTS.md', 'docs/architecture/brief.md']) write(name, '# Demo');
-  for (const skill of ['openspec-propose', 'openspec-archive-change', 'architecture-brief'])
+  for (const skill of ['openspec-propose', 'openspec-archive-change', 'architecture-brief', ...PRACTICES])
     write('.opencode/skills/' + skill + '/SKILL.md', '# Demo');
   const records = active ? base : 'openspec/changes/archive/2026-12-13-' + change + '/';
   write(records + 'proposal.md', 'Create a slug');
@@ -233,7 +236,11 @@ test('handoff validation keeps feature scope when a later task owns shared relea
 
 test('rejects misrouted stages, malformed threads and cross-role report writes even for fixes', (t) => {
   const { start, accept } = fixture(t);
-  const report = start({ assigned: 'FIX-1' });
+  const report = start({
+    assigned: 'FIX-1',
+    tdd: [{ id: 'FIX-1', exempt: 'Fixture fix without behavior' }],
+    rootCause: [{ id: 'FIX-1', cause: 'The fixture formatter ignored repeated spaces', file: 'src/slug.js' }],
+  });
   assert.throws(() => accept({ ...report, next: 'code-reviewer' }), /Invalid/);
   assert.throws(() => accept({ ...report, threads: ['../other'] }), /Invalid/);
   assert.throws(() => accept({ ...report, changed: [base + 'factory/log.md'] }), /another role/);
@@ -264,4 +271,66 @@ test('evidence covers new, changed and deleted implementation files', (t) => {
   assert.throws(() => submit('test', null, { digest: before }), /Implementation changed/);
   assert.throws(() => submit('test', null, { agent: 'code-reviewer' }), /Wrong evidence owner/);
   assert.throws(() => submit('test', null, { artifacts: [] }), /Required report/);
+});
+
+test('build PASS requires red-green evidence or an exemption for every assigned ID', () => {
+  const build = (fields) => data('8e1f3a5c-0d7b-4c43-9a55-1e2f3a4b5c6d', { assigned: '1.1,1.2', changed: ['src/slug.js', 'src/slug.test.js'], ...fields });
+  const cycle = {
+    id: '1.1', test: 'src/slug.test.js', command: 'node --test src/slug.test.js', red: 'FAIL',
+    failure: "expected 'north-star', received 'north---star'", green: 'PASS',
+  };
+  const exempt = { id: '1.2', exempt: 'Adds the test script to package.json' };
+  const check = (fields, config = DEFAULTS) => checkPracticeEvidence(build(fields), config);
+  check({ tdd: [cycle, exempt] });
+  assert.throws(() => check({ tdd: undefined }), /Invalid TDD evidence/);
+  assert.throws(() => check({ tdd: [cycle] }), /every assigned ID/);
+  assert.throws(() => check({ tdd: [{ ...cycle, test: 'src/other.test.js' }, exempt] }), /changed test/);
+  assert.throws(() => check({ tdd: [{ ...cycle, red: 'PASS' }, exempt] }), /red-green/);
+  assert.throws(() => check({ tdd: [{ ...cycle, failure: 'line one\nline two' }, exempt] }), /red-green/);
+  assert.throws(() => check({ tdd: [{ ...cycle, failure: 'x'.repeat(501) }, exempt] }), /red-green/);
+  assert.throws(() => check({ tdd: [cycle, { ...exempt, red: 'FAIL' }] }), /red-green/);
+  assert.throws(() => check({ tdd: [cycle, exempt, { ...exempt, id: '9.9' }] }), /assigned ID/);
+  assert.throws(() => check({ tdd: [cycle, { ...exempt, exempt: ' ' }] }), /red-green/);
+  // Non-passing verdicts and other stages need no practice evidence.
+  check({ tdd: undefined, status: 'FAIL', issues: [{ id: 'T1', severity: 'major', owner: 'backend-developer', detail: 'x' }] });
+  check({ tdd: undefined, stage: 'test' });
+  check({ tdd: undefined }, merge(DEFAULTS, { evidence: { tdd: false } }));
+});
+
+test('fix PASS requires a root cause per issue that names an existing file', (t) => {
+  const fix = (fields) => data('2b6c7d8e-9f01-4a2b-8c3d-4e5f6a7b8c9d', {
+    assigned: 'D1,D2', tdd: [{ id: 'D1', exempt: 'n/a fixture' }, { id: 'D2', exempt: 'n/a fixture' }], ...fields,
+  });
+  const cause = (id) => ({ id, cause: 'slugify replaced each space instead of each run of spaces', file: 'src/slug.js', line: 12 });
+  checkPracticeEvidence(fix({ rootCause: [cause('D1'), cause('D2')] }), DEFAULTS);
+  assert.throws(() => checkPracticeEvidence(fix({}), DEFAULTS), /Invalid root cause/);
+  assert.throws(() => checkPracticeEvidence(fix({ rootCause: [cause('D1')] }), DEFAULTS), /every assigned issue/);
+  assert.throws(() => checkPracticeEvidence(fix({ rootCause: [cause('D1'), { ...cause('D2'), file: '../x' }] }), DEFAULTS), /Invalid root cause/);
+  assert.throws(() => checkPracticeEvidence(fix({ rootCause: [cause('D1'), { ...cause('D2'), line: 0 }] }), DEFAULTS), /Invalid root cause/);
+  assert.throws(() => checkPracticeEvidence(fix({ rootCause: [cause('D1'), cause('D2'), cause('1.1')] }), DEFAULTS), /Invalid root cause/);
+  checkPracticeEvidence(fix({}), merge(DEFAULTS, { evidence: { rootCause: false } }));
+
+  const { root, start, accept } = fixture(t);
+  const missing = start({
+    assigned: 'D1', tdd: [{ id: 'D1', exempt: 'fixture' }], rootCause: [{ ...cause('D1'), file: 'src/gone.js' }],
+  });
+  assert.throws(() => accept(missing), /Root cause file not found/);
+  const report = start({ assigned: 'D1', tdd: [{ id: 'D1', exempt: 'fixture' }], rootCause: [cause('D1')] });
+  assert.equal(accept(report).practices, 2);
+  const db = new DatabaseSync(join(root, DEFAULTS.paths.state, 'evidence-' + change + '.sqlite'), { readOnly: true });
+  const rows = db.prepare('SELECT kind, item, path FROM practices ORDER BY kind').all().map((r) => ({ ...r }));
+  db.close();
+  assert.deepEqual(rows, [{ kind: 'exempt', item: 'D1', path: null }, { kind: 'root-cause', item: 'D1', path: 'src/slug.js' }]);
+});
+
+test('intake handoffs write exactly one requirements document and need no validation', (t) => {
+  const { start, accept, write } = fixture(t);
+  const doc = 'docs/requirements/slugs.md';
+  write(doc, '# Slugs');
+  const intake = (fields) => start({ change: 'intake', stage: 'intake', agent: 'product-analyst', assigned: 'n/a', changed: [doc], artifacts: [doc], ...fields });
+  assert.throws(() => accept(intake({ changed: ['src/slug.js'] })), /only requirements documents/);
+  assert.throws(() => accept(intake({ changed: [doc, 'docs/requirements/other.md'] })), /exactly one/);
+  assert.throws(() => accept(intake({ change: 'add-slugs' })), /Wrong intake stage/);
+  assert.throws(() => accept(intake({ agent: 'tech-writer' })), /Wrong evidence owner/);
+  assert.equal(accept(intake()).status, 'PASS');
 });

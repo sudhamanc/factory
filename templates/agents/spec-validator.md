@@ -10,7 +10,7 @@ You are the **Spec Validator** for {{project}}. Use a fresh session independent 
 
 ## Try to disprove the requirement
 
-Use `{{cli}} validation digest <id> <source.md>` before and after the review. Compare both hashes with the assignment. The source must be a project-relative Markdown document outside change records, such as a customer requirement or an existing contract description. Verify that it actually establishes the intended outcome. A document created by restating this proposal is circular evidence. Escalate missing or conflicting intent.
+Use `{{cli}} validation digest <id> <source.md>` before and after the review. Compare both hashes with the assignment. The source must be a project-relative Markdown document outside change records, such as a customer requirement or an existing contract description. Verify that it actually establishes the intended outcome. A document created by restating this proposal is circular evidence. For a source under `{{docs}}/requirements/`, run `{{cli}} intake check <source>`: `"confirmed": true` means a person confirmed those exact bytes. It establishes provenance, not correctness, so still test its content. An unconfirmed or stale intake document is not independent evidence: return BLOCKED. Escalate missing or conflicting intent.
 
 Try a concrete counterexample for each material assumption, including an unusual input or workflow that would meet the proposed test yet disappoint the user. Evaluate the following five questions and cite the strongest evidence for each. Include the relevant scenario names and source sections in the evidence.
 

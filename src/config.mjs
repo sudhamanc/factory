@@ -20,6 +20,16 @@ export const CORE_ROLES = [
   'devops-engineer',
 ];
 
+// Bundled engineering practice skills, adapted from Superpowers (MIT). Sync
+// renders them into .opencode/skills/ and `practices` assigns them to roles.
+export const PRACTICES = [
+  'factory-test-driven-development',
+  'factory-systematic-debugging',
+  'factory-verification-before-completion',
+  'factory-receiving-review',
+];
+const [TDD, DEBUGGING, VERIFICATION, REVIEW] = PRACTICES;
+
 export const DEFAULTS = {
   factoryVersion: VERSION,
   project: { name: 'Project', context: [] },
@@ -76,6 +86,25 @@ export const DEFAULTS = {
       checks: [],
     },
   },
+  // Practice skills each role loads before it starts. `developers` applies to
+  // every developer role without its own key. Set `practices` to false to
+  // render the skills without assigning them.
+  practices: {
+    factory: [VERIFICATION],
+    developers: [TDD, DEBUGGING, VERIFICATION, REVIEW],
+    'devops-engineer': [DEBUGGING, VERIFICATION, REVIEW],
+    'test-engineer': [DEBUGGING, VERIFICATION, REVIEW],
+    'tech-writer': [VERIFICATION, REVIEW],
+    'code-reviewer': [VERIFICATION],
+    'security-reviewer': [VERIFICATION],
+    'spec-validator': [VERIFICATION],
+    'product-analyst': [REVIEW],
+    'solution-architect': [REVIEW],
+    'technical-designer': [REVIEW],
+    'delivery-planner': [REVIEW],
+  },
+  // Handoff evidence the director's `handoff` check requires on a build PASS.
+  evidence: { tdd: true, rootCause: true },
   telemetry: {
     langfuse: {
       enabled: false,
@@ -157,6 +186,22 @@ function validateRole(errors, key, spec, developer) {
   }
   if (spec.color !== undefined && (typeof spec.color !== 'string' || !/^#[a-fA-F0-9]{6}$/.test(spec.color)))
     errors.push(key + '.color: expected a six-digit hex color such as #16a34a');
+  // OpenCode's short model form: provider/model with an optional #variant.
+  if (spec.model !== undefined && (typeof spec.model !== 'string' ||
+      !/^[A-Za-z0-9][\w.@-]*\/[\w.@:/+-]+(?:#[\w.@:+-]+)?$/.test(spec.model)))
+    errors.push(key + '.model: expected provider/model, optionally with #variant');
+}
+
+function validatePractices(errors, config) {
+  const { practices } = config;
+  if (practices === false) return;
+  if (!isObject(practices)) return errors.push('practices: expected false or a map of role ids to practice skills');
+  const roles = new Set(['factory', 'developers', ...CORE_ROLES, ...Object.keys(config.developers || {})]);
+  for (const [id, list] of Object.entries(practices)) {
+    if (!roles.has(id)) errors.push('practices.' + id + ': unknown role');
+    if (!Array.isArray(list) || !list.every((name) => PRACTICES.includes(name)) || new Set(list).size !== list.length)
+      errors.push('practices.' + id + ': list distinct bundled practices: ' + PRACTICES.join(', '));
+  }
 }
 
 // Exact, non-interpolated commands. A mandatory final target argument prevents
@@ -204,6 +249,9 @@ export function validate(config) {
   if (config.stages?.deploy || config.deployment !== undefined) validateDeployment(errors, config.deployment);
   if (!strings(config.approvals) || !strings(config.deny)) errors.push('approvals and deny must be lists of commands');
   if (!literalCommand(config.cli)) errors.push('cli: expected a literal command');
+  validatePractices(errors, config);
+  for (const key of Object.keys(DEFAULTS.evidence))
+    if (typeof config.evidence?.[key] !== 'boolean') errors.push('evidence.' + key + ': expected a boolean');
   const source = config.telemetry?.langfuse?.credentials?.source;
   if (!['env', 'aws-secrets-manager'].includes(source))
     errors.push('telemetry.langfuse.credentials.source: env or aws-secrets-manager');
@@ -223,6 +271,14 @@ export function project(start) {
 }
 
 export const roleIds = (config) => [...Object.keys(config.developers), ...CORE_ROLES];
+
+/** Practice skills a role loads: its own key first, then the shared developer list. */
+export function practicesFor(config, role) {
+  const practices = config.practices;
+  if (!isObject(practices)) return [];
+  if (Object.hasOwn(practices, role)) return practices[role];
+  return Object.hasOwn(config.developers, role) ? practices.developers || [] : [];
+}
 export const pathOf = (root, config, key) => join(root, config.paths[key]);
 
 export const slug = (name) =>

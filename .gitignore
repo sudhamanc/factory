@@ -3,3 +3,4 @@ coverage/
 .factory/state/
 *.log
 .DS_Store
+eval-results/

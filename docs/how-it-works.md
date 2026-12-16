@@ -20,15 +20,63 @@ flowchart LR
 | HLD | solution-architect | `design.md` › High-level design, ADRs | PASS |
 | LLD | technical-designer | `design.md` › Detailed design, contracts | contracts exist |
 | Threat model* | security-reviewer | `factory/threat-model.md` | PASS (≤ 2 cycles) |
-| Plan | delivery-planner | `tasks.md` with `[owner]`, `[files: ...]` and `verify:` per task | validate every stage and write scope |
-| Build | developer roles, devops | code, unit tests, verified task ids | all build tasks ticked |
-| Test | test-engineer | tests, `factory/test-report.md` | every scenario traced, coverage (≤ 3 cycles) |
+| Plan | delivery-planner | `tasks.md` with global constraints, review focus, and `[owner]`, `[files: ...]` and `verify:` per task | validate every stage and write scope |
+| Build | developer roles, devops | code, unit tests, verified task ids, `tdd` and `rootCause` evidence | all build tasks ticked |
+| Test | test-engineer | tests, `factory/test-report.md` | every scenario and review-focus item traced, coverage (≤ 3 cycles) |
 | Review | code-reviewer + security-reviewer | `review-code.md`, `review-security.md` | both PASS (≤ 2 cycles) |
 | Docs* | tech-writer | READMEs, runbooks, demo script, changelog for the assigned owner | PASS |
 | Deploy* | devops-engineer | `factory/deploy-report.md` | smoke green, or skip/decline recorded |
 | Archive | factory | archived change, roadmap `done` | Definition of Done |
 
 \* configurable in `stages`.
+
+## Requirements intake
+
+`/factory-intake <idea>` runs before the pipeline when no written statement of intent exists. The director loads the `factory-requirements-intake` skill, interviews the human one question at a time, offers scope options and plays its understanding back in short sections. After approval it dispatches the product analyst in mode `intake` (change `intake`, stage `intake`), which writes exactly one `docs/requirements/<initiative-id>.md`. The handoff check rejects any other write.
+
+The human reads the document and records a confirmation from their own terminal:
+
+```bash
+software-factory intake confirm docs/requirements/text-tools.md
+software-factory intake check docs/requirements/text-tools.md
+```
+
+The receipt binds the document's exact bytes to the confirmation and lives in Git's common directory, so feature worktrees see it. Any later edit makes it stale. Generated permissions deny `intake confirm` to every agent, deny edits to `docs/requirements/` to every role except the analyst's neutral intake mode, and reserve the directory from build tasks. The spec validator runs `intake check` and treats only a confirmed, current document as independent intent. The receipt records who ran the command on this machine, not a verified identity.
+
+## Engineering practices
+
+Practice skills, adapted from [Superpowers](https://github.com/obra/superpowers) (MIT), describe how each role does its work. See [practice skills](configuration.md#practice-skills) for the role mapping.
+
+```mermaid
+flowchart LR
+  plan["delivery-planner<br/>Global constraints + review focus"] --> build["developers<br/>red → green per task"]
+  build --> test["test-engineer<br/>reproduce + hypothesis"]
+  test -->|defects| fix["owner fix<br/>root cause first"]
+  fix --> test
+  test -->|PASS| review["code + security review<br/>reports are claims"]
+  review -->|findings| recv["owner<br/>verify, answer or push back"]
+  recv --> test
+```
+
+- **Plan.** `tasks.md` opens with `## Global constraints` (binding values copied verbatim) and `## Review focus` (up to five inputs the specs leave open, each pinned to a test). The test engineer traces both.
+- **Build.** Developers write each test first and watch it fail. The build handoff carries a `tdd` entry per assigned ID. The director accepts an exemption only for a change with no behavior.
+- **Fix rounds.** A fix assignment carries issue IDs. The owner reproduces the defect, records the root cause in `rootCause` and writes a failing test before the fix. The director resumes the owner's session for early rounds and starts a fresh session on the last permitted round with the full finding history. A finding that survives three fix attempts goes to `technical-designer` as a design issue.
+- **Review.** Reviewers treat summaries, exemptions and root causes as claims, classify spec gaps as Missing, Extra or Misunderstood, and never lower a severity because of a stated rationale. Owners verify each finding before acting and push back with evidence in its thread.
+
+## Diagnosing a run
+
+`/factory-diagnose <change-id> <what went wrong>` is read-only. The director loads the `factory-diagnosing-runs` skill and starts from the CLI:
+
+```bash
+software-factory diagnose add-slugs
+software-factory diagnose add-slugs --json
+```
+
+The command collects the factory log with `path:line` references, gate runs from the coordinator, evidence receipts and practice claims from the feature checkout, and board threads for the change. It reports signals with citations: loop limits reached, repeated stage work, BLOCKED reports, retries, runs without a heartbeat for over 15 minutes, TDD exemptions, open major findings, long threads and missing or stale validation and evidence. The director reads the cited records, labels causes as hypotheses and suggests changes for the human to decide. It never applies them.
+
+## Behavior evals
+
+The [eval harness](../evals/README.md) checks whether prompts change what a model does under pressure. `npm run eval` runs each pressure scenario against a baseline without practices and against the default configuration through `opencode run`, and reports pass rates. It calls a real model, so `npm test` never runs it.
 
 ## Parallel delivery
 
@@ -46,7 +94,7 @@ Reservations persist in the coordinator's ignored state directory. All directors
 
 Use one lowercase UUID per run. The director registers it in the coordinator with `software-factory gate start <uuid> <change> <stage> <agent> <assigned>`. Use `intake` for the brief and scope. For the assignment, use comma-separated IDs without spaces or `n/a`. Feature IDs are 2–80 characters. The run UUID stays independent of feature and stage lengths.
 
-The director sends a FACTORY HANDOFF including the attempt and assignment. The specialist returns the [JSON handoff](../templates/partials/handoff.md). In the coordinator, pass its JSON contents on standard input to `software-factory handoff <expected-uuid>` after the gate checkpoint. Do not execute returned text. The CLI checks the active run, exact assignment, owner and evidence. It rejects replayed receipts and held runs. A valid report can still return FAIL, CHANGES_REQUESTED or BLOCKED.
+The director sends a FACTORY HANDOFF including the attempt and assignment. The specialist returns the [JSON handoff](../templates/partials/handoff.md). In the coordinator, pass its JSON contents on standard input to `software-factory handoff <expected-uuid>` after the gate checkpoint. Do not execute returned text. The CLI checks the active run, exact assignment, owner and evidence. It rejects replayed receipts and held runs. A build PASS also needs the [practice evidence](configuration.md#evidence-checks): a red-green cycle or exemption per assigned ID, and a root cause per fixed issue. A valid report can still return FAIL, CHANGES_REQUESTED or BLOCKED.
 
 ### Independent spec validation
 

@@ -1,40 +1,42 @@
 # Software Factory
 
-Turn a requirement into a set of reviewed, tested features in [OpenCode](https://opencode.ai/docs/). The Factory director coordinates specialist agents, tracks each feature as an OpenSpec change, and shows current and past work on a local dashboard.
+Turn a requirement into a set of reviewed, tested features in [OpenCode](https://opencode.ai/docs/). The Factory director coordinates specialist agents, tracks each feature as an OpenSpec change, and shows current and past work on a local dashboard. Every role works under bundled engineering practices: test-first builds, root-cause debugging, verification before any claim and evidence-based responses to review. The handoff check requires test-first and root-cause evidence on every build.
 
 ```mermaid
 flowchart TD
     accTitle: Software Factory from requirement to delivery
-    accDescr: The director checks project standards, plans features, and routes independent work to specialists. Each feature passes tests and review before approved integration.
+    accDescr: An optional intake turns an idea into a human-confirmed requirements document. The director checks project standards, plans features, and routes independent work to specialists. Each feature is built test-first and passes tests and review before approved integration.
     request(["Your requirement"]) --> director["Factory director<br/>OpenCode"]
+    request -.->|No written intent yet| intake["/factory-intake<br/>Human-confirmed requirements"] -.-> director
     director --> standards["Project standards<br/>AGENTS.md · README · OpenSpec · Architecture brief"]
     standards --> roadmap["Feature roadmap<br/>Dependencies and write scopes"]
     roadmap --> intent{"Does each spec match<br/>the requested outcome?"}
     intent -->|Revise| analyst["Clarify the requirement"] --> intent
-    intent -->|Validated A| words["Feature A<br/>Count words"]
-    intent -->|Validated B| slugs["Feature B<br/>Create slugs"]
+    intent -->|Validated A| words["Feature A<br/>Count words, test-first"]
+    intent -->|Validated B| slugs["Feature B<br/>Create slugs, test-first"]
     words --> checks{"Tests and reviews<br/>pass for this feature?"}
     slugs --> checks
-    checks -->|No| fix["Owner fixes findings"]
+    checks -->|No| fix["Owner finds the root cause<br/>and fixes the finding"]
     fix --> checks
     checks -->|Yes| finish["Document and archive"]
     finish --> delivered(["Approved integration"])
     delivered -.-> learning["Verified fixes<br/>Lessons for human review"]
     learning -.-> dashboard
     director -.-> dashboard["Local dashboard<br/>Live work and history"]
+    dashboard -.-> diagnose["/factory-diagnose<br/>Cited run diagnosis"]
     classDef lead fill:#4338CA,stroke:#312E81,color:#FFFFFF,stroke-width:2px
     classDef plan fill:#E0E7FF,stroke:#6366F1,color:#1E1B4B
     classDef work fill:#CCFBF1,stroke:#0D9488,color:#134E4A
     classDef gate fill:#FEF3C7,stroke:#D97706,color:#78350F
     classDef monitor fill:#0F2544,stroke:#0284C7,color:#FFFFFF
     class request,director lead
-    class standards,roadmap,analyst,learning plan
+    class standards,roadmap,analyst,learning,intake plan
     class words,slugs,finish,delivered work
     class intent,checks,fix gate
-    class dashboard monitor
+    class dashboard,diagnose monitor
 ```
 
-[Set up the Factory](#1-install-the-tools) · [Meet the agents](#agent-collaboration) · [Define a role](#how-agents-are-defined) · [Follow a task](#how-a-task-changes-hands)
+[Set up the Factory](#1-install-the-tools) · [Meet the agents](#agent-collaboration) · [Define a role](#how-agents-are-defined) · [Follow a task](#how-a-task-changes-hands) · [Engineering practices](#engineering-practices) · [Diagnose a run](#diagnose-a-run)
 
 **Start with two separate folders.** The Factory source supplies the CLI and agent templates. The target project owns its code, instructions, configuration and delivery records. Install the CLI once, then repeat steps 2–5 for each project.
 
@@ -120,6 +122,7 @@ The default `fullstack` preset assigns backend work to `src/` and `lib/`, and fr
 | `.factory/config.json` and `.factory/roles/` | Project settings and optional instructions for individual roles |
 | `.opencode/agents/` and `.opencode/commands/` | Generated agents and slash commands, refreshed by `sync` |
 | `.opencode/skills/architecture-brief/SKILL.md` | Project architecture skill, added if no supported local copy exists |
+| `.opencode/skills/factory-*/` | Bundled [practice and workflow skills](#engineering-practices) with a license notice, refreshed by `sync` |
 | `openspec/` and project-local OpenSpec skills | Specifications, changes and the proposal and archive workflows |
 
 If `openspec/` already exists, Factory checks for the required skills without rerunning OpenSpec initialization. See [setup fixes](#setup-fixes) if the check fails.
@@ -199,14 +202,20 @@ Setting `stages.docs` to `false` removes the writer. Turning off `stages.threatM
 Within a single Text Tools feature, the planner could assign two independent slug helpers to separate `software-engineer` sessions. A later task would combine them.
 
 ```markdown
+## Global constraints
+- Use ES modules and no external dependencies.
+
+## Review focus
+- A title of only spaces returns an empty slug, not "-" (pinned in 1.2).
+
 ## 1. Slug helpers
 - [ ] 1.1 [software-engineer] [files: src/case.mjs, src/case.test.mjs] Normalize case (req: slugs › Letter case) — verify: uppercase letters become lowercase
 - [ ] 1.2 [software-engineer] [files: src/slug.mjs, src/slug.test.mjs] Collapse spaces (req: slugs › Whitespace) — verify: repeated spaces produce one hyphen
 ```
 
 1. **Assign.** The planner chooses the owner. `dispatch --build` validates every task, including test, documentation and deployment targets, before selecting a build batch. The director sends each session its task ID, checkout, inputs, allowed files and acceptance criteria.
-2. **Report.** Each specialist returns a [structured handoff](templates/partials/handoff.md) as JSON with a run UUID, attempt, assigned IDs, changed paths, checks and a verdict. The director validates those fields, including the stage, feature and role, against the recorded assignment. `PASS` sends the work to the director for verification. `CHANGES_REQUESTED` routes a correction to its owner. `FAIL` reports an unmet check. `BLOCKED` sends a decision to the human through the director.
-3. **Resolve.** If a reviewer finds an error in `src/slug.mjs`, the director routes the fix to the slug implementation owner. The test engineer reruns the suite. Both reviewers must approve the retested implementation. The reviewer who raised the finding verifies the fix and closes the [board thread](templates/partials/board.md). Minor findings marked advisory remain visible for follow-up.
+2. **Report.** Each specialist returns a [structured handoff](templates/partials/handoff.md) as JSON with a run UUID, attempt, assigned IDs, changed paths, checks and a verdict. The director validates those fields, including the stage, feature and role, against the recorded assignment. A build `PASS` also carries a `tdd` entry per task: the test's observed red and green runs, or an exemption for a change with no behavior. `PASS` sends the work to the director for verification. `CHANGES_REQUESTED` routes a correction to its owner. `FAIL` reports an unmet check. `BLOCKED` sends a decision to the human through the director.
+3. **Resolve.** If a reviewer finds an error in `src/slug.mjs`, the director routes the fix to the slug implementation owner. The owner verifies the finding, reproduces it, records its root cause and writes a failing test before fixing it. The test engineer reruns the suite. Both reviewers must approve the retested implementation. The reviewer who raised the finding verifies the fix and closes the [board thread](templates/partials/board.md). Minor findings marked advisory remain visible for follow-up.
 
 ### How agents are defined
 
@@ -215,7 +224,7 @@ Within a single Text Tools feature, the planner could assign two independent slu
 | Source | What to change |
 |---|---|
 | [Role templates](templates/agents) and [shared instructions](templates/partials) in Factory | The role's reusable workflow, expected outputs, handoff format and board rules |
-| `.factory/config.json` in your project | `developers` defines the complete developer roster. `roles` customizes existing core specialists. `writes` sets file globs and `skills` names skills to load. Developers, the tester and DevOps also consume `checks`. |
+| `.factory/config.json` in your project | `developers` defines the complete developer roster. `roles` customizes existing core specialists. `writes` sets file globs, `skills` names skills to load and `model` optionally selects an OpenCode model. `practices` assigns the bundled practice skills per role and `evidence` sets the handoff checks. Developers, the tester and DevOps also consume `checks`. |
 | `AGENTS.md` and `.factory/roles/<agent-id>.md` in your project | Project-wide conventions and extra guidance for one role. Role guidance is appended to the prompt. Change permissions in the configuration. |
 
 For example, add the following **entry inside the existing `developers` object** to give a mobile specialist its own scope. Keep the other developer entries you still need. This example assumes a `mobile/` package with a test script.
@@ -242,7 +251,7 @@ Make the following edits in the **target project**. Keep secrets, API keys and t
 2. **`AGENTS.md`** — Record the stack, directory layout, exact verification commands, project constraints and operations that require human approval. Preserve existing guidance.
 3. **`.factory/config.json`** — Review `developers`, their `writes` globs and `checks`, and `roles.test-engineer.checks`. Include unit tests in each developer's scope. Keep `stages.deploy` disabled for the first run.
 
-**Record the intended outcome before drafting a proposal.** Use a project Markdown file such as `docs/requirements.md` or a section of the project README. Include a real user, an example and a boundary case. The validator needs a source independent of the proposal. A generated setup stub alone provides no product evidence.
+**Record the intended outcome before drafting a proposal.** Use a project Markdown file such as `docs/requirements.md` or a section of the project README. Include a real user, an example and a boundary case. The validator needs a source independent of the proposal. A generated setup stub alone provides no product evidence. To have the Factory interview you instead, use [requirements intake](#requirements-intake).
 
 For **Text Tools**, add the following user-approved behavior to the project README.
 
@@ -280,6 +289,23 @@ git check-ignore .factory/state/probe
 ```
 
 Expect an up-to-date report, passing standards checks and the ignored path `.factory/state/probe`. Resolve failures before starting work. The architecture brief is created during the first run, so the preflight deliberately skips that file.
+
+### Requirements intake
+
+`/factory-intake <idea>` turns a rough idea into a requirements document you confirm before any planning. The director interviews you one question at a time, offers scope options with a recommendation and plays its understanding back in short sections. After you approve the playback, the product analyst writes exactly one `docs/requirements/<initiative-id>.md` with your problem, users, outcomes, examples, constraints, exclusions and open questions. It contains no design.
+
+```text
+/factory-intake Editors need stable URL slugs and accurate word counts
+```
+
+Read the document. If it matches what you want, confirm it from your own terminal. Agents are not permitted to run `confirm`.
+
+```bash
+software-factory intake confirm docs/requirements/text-tools.md
+software-factory intake check docs/requirements/text-tools.md
+```
+
+The receipt binds the confirmation to the file's exact bytes and is visible from every feature worktree. Any later edit makes it stale until you confirm again. The spec validator accepts only a confirmed, current intake document as independent intent. Feature writers and build tasks cannot edit `docs/requirements/`. Start delivery with `/factory Use docs/requirements/text-tools.md …`.
 
 ## 4. Start the first run
 
@@ -335,6 +361,36 @@ The director runs `software-factory sync --change <id>` in the assigned feature 
 The test engineer checks the assigned validation receipt (`validationRun`) before preparing tests and after running them. If the spec is revalidated during testing, the director must start a fresh test run. Both reviewers reference that test receipt (`testRun`) and the same implementation digest. Run `software-factory evidence check <id>` in the feature checkout to verify the recorded results against the current files. A source change requires fresh tests and both reviews. If the checkout or its ignored evidence ledger is lost, repeat verification.
 
 Before staging a feature, the director runs `software-factory sync` followed by `software-factory sync --check` to restore the shared agent files. Keep feature-specific permissions and `.factory/state/` out of commits. See the [agent review](docs/agent-review.md) for the controls and their regression tests.
+
+### Engineering practices
+
+Practice skills shape how each role works. `sync` renders them into `.opencode/skills/factory-*/` and each assigned role loads them before it starts. They are adapted from [Superpowers](https://github.com/obra/superpowers) v7.1.0 (MIT) with its own workflow removed, and each skill directory carries the license in `NOTICE.md`.
+
+| Skill | Rule | Default roles |
+|---|---|---|
+| `factory-test-driven-development` | No production code without a failing test first. Watch it fail, write the least code that passes, then run the full checks. | Developers |
+| `factory-systematic-debugging` | No fix without a root cause. Reproduce, trace, test one hypothesis at a time. After three failed fixes, question the design. | Developers, DevOps, test engineer |
+| `factory-verification-before-completion` | No PASS without fresh evidence from this assignment. Reports are claims until checked. | Director, developers, DevOps, tester, writer, reviewers, validator |
+| `factory-receiving-review` | Verify a finding before acting on it. Answer it in its thread and push back with evidence when it is wrong. | Developers, DevOps, tester, writer, planning roles |
+
+Change the assignment with `practices` in `.factory/config.json`, or set it to `false`. See [practice skills](docs/configuration.md#practice-skills).
+
+**Evidence the handoff check enforces.** A build `PASS` is rejected unless every assigned ID has a red-green cycle of a changed test or an exemption, and every fixed issue has a root cause that names an existing file:
+
+```json
+"tdd": [
+  {"id": "1.2", "test": "src/slug.test.mjs", "command": "node --test src/slug.test.mjs", "red": "FAIL", "failure": "expected 'north-star', received 'north---star'", "green": "PASS"}
+],
+"rootCause": [
+  {"id": "D1", "cause": "slugify replaced each space instead of each run of spaces", "file": "src/slug.mjs", "line": 12}
+]
+```
+
+Exemptions are only for changes with no behavior, such as configuration or generated code. The director reads each exemption and root cause, and both reviewers receive them as claims to verify. These checks make claims explicit; they cannot prove the order in which work happened. Turn them off with `evidence.tdd` and `evidence.rootCause`.
+
+**Planning and review.** The planner opens `tasks.md` with `## Global constraints` and up to five `## Review focus` inputs the specs leave open, each pinned to a test. Reviewers classify spec gaps as Missing, Extra or Misunderstood and never lower a severity because of a stated rationale. The test engineer reports each defect with a repro command and a root-cause hypothesis.
+
+**Fix rounds.** The director resumes the owner's session for early fix rounds and starts a fresh session on the last permitted round, with each earlier root cause and attempt. A finding that survives three fix attempts goes to the technical designer as a design issue instead of a fourth fix. Optionally give a role a stronger model with `roles.<id>.model` or `developers.<id>.model`.
 
 ### Parallel execution
 
@@ -461,8 +517,29 @@ printf '%s\n' '{"reason":"The original conclusion was reversed"}' | software-fac
 | Inspect active changes and blockers | OpenCode | `/factory-status` |
 | Preview dependencies, reservations and waiting reasons | Terminal | `software-factory dispatch text-tools` |
 | Continue interrupted work | OpenCode | `/factory-resume text-tools` |
+| Find out why a change looped, stalled or took long | OpenCode | `/factory-diagnose add-slugs The test stage failed three times` |
 
 Replace `text-tools` with the actual roadmap filename without `.md`. Resume also accepts a change ID. Reservations survive interruptions. Resume the existing work before starting another run for the same requirement.
+
+### Diagnose a run
+
+`/factory-diagnose <change-id> <what went wrong>` is read-only. The director restates your complaint as a problem statement, collects the run's records and reports a timeline, findings, labeled hypotheses and changes for you to consider. It never applies them. Every finding cites a log line, board thread, gate run or evidence key. The same records are available in a terminal:
+
+```bash
+software-factory diagnose add-slugs
+software-factory diagnose add-slugs --json
+```
+
+The command reads the factory log, the coordinator's gate runs, the feature checkout's evidence receipts and TDD claims, and the change's board threads. It flags reached loop limits, repeated stage work, BLOCKED reports, retries, runs without a heartbeat for over 15 minutes, TDD exemptions, open major findings, long threads and missing or stale validation and evidence.
+
+### Measure prompt changes
+
+The [behavior evals](evals/README.md) check whether the prompts change what a model does under pressure. Each scenario tempts a role to skip a practice, for example to test after the code under a deadline, and asks for a lettered choice. `npm run eval` runs every scenario without practices and with them through `opencode run` and reports pass rates. It calls a real model and costs tokens, so `npm test` never runs it.
+
+```bash
+npm run eval -- --dry-run
+npm run eval -- --runs 3 --model anthropic/claude-sonnet-5-5 --out eval-results
+```
 
 ## Setup fixes
 
@@ -473,6 +550,9 @@ Replace `text-tools` with the actual roadmap filename without `.md`. Resume also
 | `/factory` is missing or generated files are stale | Run `software-factory sync` in the target root, resolve any reported hand-written file conflicts, then restart OpenCode there. |
 | `doctor` reports a missing brief or unignored state | Start with `standards --before-brief` and let the architect create the brief. For the default state path, ensure `.factory/.gitignore` contains `state/` and repeat the ignore check. |
 | Dashboard port is occupied | Run `software-factory dashboard --port 4712` and open [localhost:4712](http://localhost:4712). |
+| `Project standards missing: Practice skills` | Run `software-factory sync` to render the bundled skills, or set `"practices": false`. |
+| `Build PASS requires TDD evidence for every assigned ID` | Ask the specialist for the `tdd` entries or a justified exemption. Older sessions predate the rule: restart OpenCode after `sync`. |
+| `intake check` reports `"stale": true` | The document changed after confirmation. Read it again and rerun `software-factory intake confirm <path>`. |
 
 For the default [OpenSpec installation](https://github.com/Fission-AI/OpenSpec/blob/main/docs/installation.md), confirm Node.js 22.20+ and network access. Run these commands in the target project.
 
@@ -491,3 +571,8 @@ If an older Factory configuration pins a generated OpenSpec version, update its 
 - [How the factory works](docs/how-it-works.md) explains the board, logs, dispatch and Git integration.
 - [Dashboard](docs/dashboard.md) and [telemetry](docs/telemetry.md) cover run controls and optional Langfuse tracing.
 - [Development](docs/development.md) covers the Factory source layout and tests.
+- [Behavior evals](evals/README.md) explain the pressure scenarios and how to read their results.
+
+## Acknowledgements
+
+The practice skills, the pressure-scenario evals and the diagnosis method adapt ideas and text from [Superpowers](https://github.com/obra/superpowers) by Jesse Vincent, used under the MIT License. See [`templates/skills/SUPERPOWERS-NOTICE.md`](templates/skills/SUPERPOWERS-NOTICE.md).

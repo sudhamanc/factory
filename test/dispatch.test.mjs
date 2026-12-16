@@ -6,7 +6,7 @@ import { features, buildTasks } from '../src/dispatch.mjs';
 import { dispatch, reservations, verifyBranch } from '../src/cli/dispatch.mjs';
 import { rows } from '../src/dashboard/plan.mjs';
 import { project } from '../src/dashboard/state.mjs';
-import { DEFAULTS } from '../src/config.mjs';
+import { DEFAULTS, PRACTICES } from '../src/config.mjs';
 import { render } from '../src/render.mjs';
 
 const roadmap = [
@@ -97,7 +97,7 @@ test('claims persist across retries, surface on the dashboard and release exactl
   assert.equal(run().ready.length, 2);
   assert.throws(() => run({ claim: true }), /standards/);
   for (const doc of ['README.md', 'AGENTS.md', 'docs/architecture/brief.md']) put(doc, '# Demo');
-  for (const skill of ['architecture-brief', 'openspec-propose', 'openspec-archive-change'])
+  for (const skill of ['architecture-brief', 'openspec-propose', 'openspec-archive-change', ...PRACTICES])
     put('.opencode/skills/' + skill + '/SKILL.md', '# Demo');
   const { ready } = run({ claim: true });
   assert.equal(ready.length, 2);

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { validRun } from '../identity.mjs';
@@ -9,12 +9,53 @@ import { checkChange, implementationDigest, recordResult, reports, requireEviden
 import { recordValidation, requireValidation, validationInputs } from '../spec-validation.mjs';
 import { roadmaps } from './dispatch.mjs';
 import { recordPath } from './records.mjs';
+import { requirementsDir } from '../intake.mjs';
 
 const verdicts = ['PASS', 'CHANGES_REQUESTED', 'FAIL', 'BLOCKED'];
 const text = (s) => typeof s === 'string' && s.trim().length > 0;
 const paths = (items) =>
   Array.isArray(items) && items.every((p) => text(p) && !/[\x00-\x1f\\:]/.test(p) &&
     !posix.isAbsolute(p) && posix.normalize(p) === p && !p.split('/').some((s) => ['.', '..', '.git', ''].includes(s)));
+// Evidence strings are short summaries, never pasted logs.
+const line = (s) => text(s) && s.length <= 500 && !/[\x00-\x1f\u2028\u2029]/u.test(s);
+const isTask = (id) => /^\d+\.\d+$/.test(id);
+const only = (entry, keys) => entry && typeof entry === 'object' && !Array.isArray(entry) &&
+  Object.keys(entry).every((key) => keys.includes(key));
+
+// A build PASS proves each assigned ID with an observed red-green cycle of a
+// changed test, or a stated exemption, and each fixed issue with a root cause.
+// The director still judges the claims; this check makes them explicit.
+export function checkPracticeEvidence(data, config) {
+  if (data.stage !== 'build') return; // Other stages carry no practice evidence.
+  const ids = data.assigned === 'n/a' ? [] : data.assigned.split(',');
+  const build = data.status === 'PASS';
+  const needTdd = build && config.evidence?.tdd;
+  if (needTdd || data.tdd !== undefined) {
+    if (!Array.isArray(data.tdd) || data.tdd.length > 100) throw Error('Invalid TDD evidence');
+    for (const entry of data.tdd) {
+      const valid = only(entry, ['id', 'test', 'command', 'red', 'failure', 'green', 'exempt']) && ids.includes(entry.id) && (
+        Object.hasOwn(entry, 'exempt')
+          ? line(entry.exempt) && Object.keys(entry).length === 2
+          : paths([entry.test]) && data.changed.includes(entry.test) && line(entry.command) &&
+            entry.red === 'FAIL' && line(entry.failure) && entry.green === 'PASS');
+      if (!valid) throw Error('Invalid TDD evidence: each entry names an assigned ID with a red-green cycle of a changed test or an exemption');
+    }
+    if (needTdd && ids.some((id) => !data.tdd.some((entry) => entry.id === id)))
+      throw Error('Build PASS requires TDD evidence for every assigned ID');
+  }
+  const issues = ids.filter((id) => !isTask(id));
+  const needCause = build && config.evidence?.rootCause && issues.length > 0;
+  if (needCause || data.rootCause !== undefined) {
+    if (!Array.isArray(data.rootCause) || data.rootCause.length > 100) throw Error('Invalid root cause');
+    for (const entry of data.rootCause) {
+      if (!only(entry, ['id', 'cause', 'file', 'line']) || !issues.includes(entry.id) || !line(entry.cause) ||
+          !paths([entry.file]) || (entry.line !== undefined && !(Number.isSafeInteger(entry.line) && entry.line > 0)))
+        throw Error('Invalid root cause: each entry names an assigned issue, its cause and a project file');
+    }
+    if (needCause && issues.some((id) => !data.rootCause.some((entry) => entry.id === id)))
+      throw Error('Fix PASS requires a root cause for every assigned issue');
+  }
+}
 
 export function validateHandoff(run, data, config) {
   if (!run || run.state !== 'running' || run.pending || run.dispatch) throw Error('No active, unheld assignment');
@@ -22,9 +63,9 @@ export function validateHandoff(run, data, config) {
       ['run', 'change', 'stage', 'agent', 'attempt', 'assigned'].some((field) => data[field] !== run[field]))
     throw Error('Handoff does not match run, attempt, change, stage, agent or assigned IDs');
   checkChange(data.change);
-  if ((data.change === 'intake') !== ['brief', 'scope'].includes(data.stage)) throw Error('Wrong intake stage');
+  if ((data.change === 'intake') !== ['brief', 'scope', 'intake'].includes(data.stage)) throw Error('Wrong intake stage');
   const stageOwners = new Map([
-    ['brief', 'solution-architect'], ['scope', 'product-analyst'], ['requirements', 'product-analyst'],
+    ['brief', 'solution-architect'], ['scope', 'product-analyst'], ['intake', 'product-analyst'], ['requirements', 'product-analyst'],
     ['validate-spec', 'spec-validator'], ['hld', 'solution-architect'], ['lld', 'technical-designer'], ['plan', 'delivery-planner'],
     ['threat-model', config.stages.threatModel && 'security-reviewer'],
     ['docs', config.stages.docs && 'tech-writer'], ['deploy', config.stages.deploy && 'devops-engineer'],
@@ -57,10 +98,12 @@ export function validateHandoff(run, data, config) {
   if (data.status === 'BLOCKED' && !data.questions.length) throw Error('BLOCKED requires a question');
   if (['CHANGES_REQUESTED', 'FAIL'].includes(data.status) && !data.issues.length)
     throw Error('Provide findings and owners');
+  checkPracticeEvidence(data, config);
   return data;
 }
 
-function checkout(root, change) {
+// The one worktree on branch change/<id>, or the root without Git.
+export function featureCheckout(root, change) {
   if (change === 'intake' || !existsSync(join(root, '.git'))) return root;
   const trees = execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], {
     cwd: root, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'],
@@ -73,6 +116,8 @@ function checkout(root, change) {
 
 function checkTargets(root, config, data) {
   for (const file of [...data.changed, ...data.artifacts]) recordPath(root, file);
+  for (const { file } of data.rootCause || [])
+    if (!lstatSync(recordPath(root, file), { throwIfNoEntry: false })?.isFile()) throw Error('Root cause file not found');
   const records = config.paths.changes + '/';
   const allowedReports = new Map([
     ['threat-model', 'threat-model.md'], ['deploy', 'deploy-report.md'],
@@ -85,6 +130,13 @@ function checkTargets(root, config, data) {
     const prefix = records + data.change + '/';
     if (data.change === 'intake' || !file.startsWith(prefix)) throw Error('Cross-feature write in handoff');
     if (file.startsWith(prefix + 'factory/') && file !== reportPath) throw Error('Report belongs to another role');
+  }
+  if (data.stage === 'intake') {
+    // Intake writes only the requirements document a human will confirm.
+    const dir = requirementsDir(config) + '/';
+    if (data.changed.some((file) => !file.startsWith(dir) || !file.endsWith('.md')))
+      throw Error('Intake writes only requirements documents');
+    if (data.status === 'PASS' && data.changed.length !== 1) throw Error('Intake PASS writes exactly one requirements document');
   }
   if (data.status !== 'PASS') return;
   if (data.stage === 'build' && data.assigned === 'n/a') throw Error('Build requires assigned tasks or issues');
@@ -121,7 +173,7 @@ export function acceptHandoff(root, config, expected, data) {
   const ledger = gate(dir, config.loops);
   try {
     const result = validateHandoff(ledger.lookup(expected), data, config);
-    const target = checkout(root, result.change);
+    const target = featureCheckout(root, result.change);
     checkTargets(target, config, result);
     if (result.stage === 'validate-spec') return recordValidation(target, config, result);
     return recordResult(target, config, result);

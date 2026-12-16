@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { CONFIG_FILE, DEFAULTS, VERSION, PACKAGE_ROOT, loadConfig, project } from '../config.mjs';
@@ -133,6 +133,7 @@ export function sync(root, options = {}) {
     removed = [];
   for (const [rel, text] of files) {
     const target = join(out, rel);
+    if (rel.startsWith('skills/')) refuseSymlinks(out, rel);
     const current = existsSync(target) ? readFileSync(target, 'utf8') : null;
     if (current === text) {
       unchanged.push(rel);
@@ -161,7 +162,34 @@ export function sync(root, options = {}) {
       }
     }
   }
+  // Remove generated files of bundled skills the factory no longer ships.
+  // Project-owned skills never carry the marker and stay untouched.
+  const skills = join(out, 'skills');
+  if (existsSync(skills) && !lstatSync(skills).isSymbolicLink()) {
+    for (const entry of readdirSync(skills, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith('factory-')) continue;
+      const dir = join(skills, entry.name);
+      for (const item of readdirSync(dir, { withFileTypes: true })) {
+        const rel = `skills/${entry.name}/${item.name}`;
+        if (files.has(rel) || !item.isFile() || !readFileSync(join(dir, item.name), 'utf8').includes(GENERATED)) continue;
+        if (!options.check) rmSync(join(dir, item.name));
+        removed.push(rel);
+      }
+      if (!options.check && !readdirSync(dir).length) rmdirSync(dir);
+    }
+  }
   return { created, written, unchanged, conflicts, removed };
+}
+
+// Generated skills live in nested directories. Never write through a symlink
+// planted in an untrusted checkout.
+function refuseSymlinks(out, rel) {
+  let path = out;
+  for (const part of rel.split('/')) {
+    path = join(path, part);
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
+      throw Error(`Refusing symlink in generated path: .opencode/${rel}`);
+  }
 }
 
 export function doctor(start) {
@@ -186,7 +214,7 @@ export function doctor(start) {
     !drift.written.length && !drift.removed.length,
     drift.written.length || drift.removed.length ? 'run `software-factory sync`' : '',
   );
-  ok('No hand-written agent conflicts', !drift.conflicts.length, drift.conflicts.join(', '));
+  ok('No hand-written agent or skill conflicts', !drift.conflicts.length, drift.conflicts.join(', '));
   const cli = config.cli.split(' ')[0];
   ok(
     `Factory CLI on PATH (${cli})`,

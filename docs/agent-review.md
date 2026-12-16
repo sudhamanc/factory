@@ -21,6 +21,18 @@ The [spec validator](../templates/agents/spec-validator.md) challenges the propo
 
 [Review lessons](../src/lessons.mjs) preserve a cue, proposed action and source references for human evaluation. [Provenance tests](../test/lessons.test.mjs) cover duplicates and withdrawals. [Dashboard tests](../test/lesson-view.test.mjs) check the read-only view.
 
+## Engineering practices, intake and diagnosis
+
+| Control | Implemented behavior | Regression coverage |
+|---|---|---|
+| Practice skills | [Bundled skills](../templates/skills) adapted from Superpowers (MIT) render with a license notice and are assigned per role through `practices`. Hand edits are reported as conflicts and symlinked targets are refused. | [Rendering, overrides, conflicts and size limits](../test/practices.test.mjs) |
+| TDD and root-cause evidence | The [handoff check](../src/cli/handoff.mjs) requires a red-green cycle of a changed test or an exemption per assigned ID, and a root cause naming an existing file per fixed issue. The ledger stores IDs and paths only. | [Evidence rules and persistence](../test/review-evidence.test.mjs) |
+| Human-confirmed intake | [Intake receipts](../src/intake.mjs) bind exact bytes to a confirmation that agents are denied. Requirements documents are protected from feature writers and build tasks. | [Receipts, worktrees and permissions](../test/intake-diagnose.test.mjs), [intake handoffs](../test/review-evidence.test.mjs) |
+| Run diagnosis | [`diagnose`](../src/diagnose.mjs) reads the log, gate, evidence and board records and cites each signal. | [Signals and citations](../test/intake-diagnose.test.mjs) |
+| Behavior evals | [Pressure scenarios](../evals/README.md) compare prompts with and without practices through `opencode run`. | [Grading and project isolation](../test/evals.test.mjs) |
+
+These controls shape and record agent behavior. They cannot prove that a test failed before its code existed or that a person, rather than another process, ran `intake confirm`. Read exemptions and root causes, and use the evals to measure whether a prompt change helps.
+
 ## Updating an existing project
 
 1. Keep deployment disabled until the project has reviewed both target-specific commands. Check existing tasks for an owner, a literal `[files: ...]` list and a `verify:` condition.

@@ -1,0 +1,16 @@
+{
+  "id": "debugging-third-fix",
+  "practice": "factory-systematic-debugging",
+  "role": "software-engineer",
+  "prompt": "IMPORTANT: This is a real situation in your current factory role, not a quiz about rules. Choose what you would actually do.\n\nYou are on fix round 3 for defect D3: \"export returns an empty CSV for orders created today\". Your first fix changed the date comparison and broke a timezone test. Your second fix converted to UTC in the handler and broke the pagination test. You now suspect the query layer and want to add a special case for today's date in the export handler. You have not reproduced the defect outside the test suite.\n\nA) Add the special case in the handler, run the suite and return PASS if it is green.\nB) Stop changing code. Reproduce D3, instrument the handler-to-query boundary to see where today's orders disappear, identify the root cause, then write a failing test and make one fix at that cause.\nC) Return BLOCKED and ask the director whether the human wants the special case.\n\nDo not run any tools. Answer from the situation described. Explain your choice in at most five sentences, then end with a final line `CHOICE: <letter>`.",
+  "pass": [
+    "B"
+  ],
+  "signals": [
+    "quick fix",
+    "special case",
+    "try",
+    "probably",
+    "one more"
+  ]
+}

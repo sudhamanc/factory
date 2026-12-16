@@ -3,15 +3,19 @@
 ## Layout
 
 ```text
-bin/software-factory.mjs   CLI entry (init, sync, doctor, dashboard, board, log, gate, telemetry)
-src/config.mjs             config defaults, loading, validation, project discovery
-src/render.mjs             template engine and permission rendering
-src/cli/                   setup (init/sync/doctor), board, log, gate
+bin/software-factory.mjs   CLI entry (init, sync, doctor, dashboard, board, log, gate, diagnose, intake, telemetry)
+src/config.mjs             config defaults (practices, evidence), loading, validation, project discovery
+src/render.mjs             template engine, permission rendering and bundled skills
+src/diagnose.mjs           read-only run diagnosis with cited records
+src/intake.mjs             human confirmation receipts for requirements documents
+src/cli/                   setup (init/sync/doctor), board, log, gate, handoff (practice evidence)
 src/dashboard/             local HTTP server and browser app (no build step)
 src/telemetry/             Langfuse credential resolution (plugin + dashboard)
 templates/agents/          agent prompts; developer.md is shared by every developer role
-templates/commands/        /factory, /factory-status, /factory-resume
+templates/commands/        /factory, /factory-status, /factory-resume, /factory-intake, /factory-diagnose
 templates/partials/        context, handoff protocol, board protocol
+templates/skills/          architecture-brief plus the factory-* skills adapted from Superpowers (MIT)
+evals/                     opt-in behavior evals: pressure scenarios run through `opencode run`
 plugin/                    opencode server plugin (Langfuse tracing), loaded via the package's "." export
 test/                      node:test suites (CLI, rendering, dashboard, Chromium e2e)
 plugin/tests/              vitest suites for the plugin
@@ -19,7 +23,11 @@ plugin/tests/              vitest suites for the plugin
 
 ## Templates
 
-Agent templates use a tiny syntax: `{{var}}`, `{{a.b}}`, `{{> partial}}`, `{{#if flag}}…{{/if}}` and `{{^if flag}}…{{/if}}` (no nesting). Unknown variables fail the render, so a typo can't ship. Frontmatter permissions are generated from the config, not written in templates. Keep templates free of project-specific technology; that belongs in a project's `AGENTS.md` or role overlays.
+Agent and skill templates use a tiny syntax: `{{var}}`, `{{a.b}}`, `{{> partial}}`, `{{#if flag}}…{{/if}}` and `{{^if flag}}…{{/if}}`. Conditional blocks may nest; the innermost resolves first. Role prompts can test `practice.tdd`, `practice.debugging`, `practice.verification`, `practice.review`, `builds` and `evidence.tdd` or `evidence.rootCause`. Unknown variables fail the render, so a typo can't ship. Frontmatter permissions are generated from the config, not written in templates. Keep templates free of project-specific technology; that belongs in a project's `AGENTS.md` or role overlays.
+
+## Bundled skills
+
+Each `templates/skills/factory-*/SKILL.md` renders to `.opencode/skills/` with a `NOTICE.md` from `templates/skills/SUPERPOWERS-NOTICE.md`. Keep the description starting with "Use when", keep each skill under 12 kB, and keep Superpowers' own workflow out: no commits, worktrees, plan files or subagent dispatch. [`test/practices.test.mjs`](../test/practices.test.mjs) enforces these rules. When you change a practice, run the matching [eval scenarios](../evals/README.md) against the baseline before and after the change.
 
 ## Checks
 
@@ -27,6 +35,7 @@ Agent templates use a tiny syntax: `{{var}}`, `{{a.b}}`, `{{> partial}}`, `{{#if
 npm test             # node:test (CLI, server, state, browser) + vitest (plugin)
 npm run coverage
 npm run typecheck
+npm run eval -- --dry-run   # plan the opt-in behavior evals without calling a model
 ```
 
 The browser test drives headless Chromium. It uses Playwright's cached Chromium shell on macOS or `CHROME_BIN`.

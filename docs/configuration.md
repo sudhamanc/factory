@@ -37,8 +37,14 @@ Everything project-specific lives in `.factory/config.json` (plus optional `.fac
   },
   "roles": {
     "test-engineer":   { "writes": ["tests/**", "**/*.test.*"], "checks": ["npm test -- --coverage"] },
-    "devops-engineer": { "writes": ["infra/**", ".github/**"], "checks": ["npx cdk synth"] }
+    "devops-engineer": { "writes": ["infra/**", ".github/**"], "checks": ["npx cdk synth"] },
+    "code-reviewer":   { "model": "anthropic/claude-opus-5-5" } // optional OpenCode model per role
   },
+  "practices": {                            // bundled practice skills per role; false turns assignment off
+    "developers": ["factory-test-driven-development", "factory-systematic-debugging",
+                   "factory-verification-before-completion", "factory-receiving-review"]
+  },
+  "evidence": { "tdd": true, "rootCause": true },  // handoff checks on build PASS
   "telemetry": {
     "langfuse": {
       "enabled": false,
@@ -61,14 +67,15 @@ Each key under `developers` becomes an agent rendered from one shared developer 
 |---|---|
 | `writes` | Path globs the agent may edit. Everything else is denied. `**` and `*` both match across `/`; a leading `**/` also matches at the root. |
 | `checks` | Commands the agent must pass before reporting completion. Empty means "the commands documented in AGENTS.md". |
-| `skills` | opencode skills the agent loads first. |
+| `skills` | opencode skills the agent loads first, after its [practice skills](#practice-skills). |
+| `model` | Optional OpenCode model for this agent as `provider/model`, optionally with `#variant`. Omit it to use the session's model. |
 | `title`, `description`, `color` | Single-line text for the persona and description. Use a six-digit hex color such as `#16a34a`. |
 
 The planner assigns each task to the role whose write scope covers its files, so keep scopes disjoint where you can.
 
 ## Core roles
 
-`product-analyst`, `spec-validator`, `solution-architect`, `technical-designer`, `security-reviewer`, `delivery-planner`, `test-engineer`, `code-reviewer`, `tech-writer` and `devops-engineer` always exist (tech-writer only while `stages.docs` is on). Set `roles.<id>.skills` for role-specific skills. The tester and DevOps engineer also consume `checks`. Default scopes follow `paths.docs`, `paths.contracts` and `paths.tests`. A custom `writes` array replaces a role's defaults. Code and security reviewers may edit only their assigned reports. The spec validator cannot have write scopes. If an existing custom developer uses the reserved name `spec-validator`, rename that role and update its assignments before running `software-factory sync`.
+`product-analyst`, `spec-validator`, `solution-architect`, `technical-designer`, `security-reviewer`, `delivery-planner`, `test-engineer`, `code-reviewer`, `tech-writer` and `devops-engineer` always exist (tech-writer only while `stages.docs` is on). Set `roles.<id>.skills` for role-specific skills and `roles.<id>.model` for a role-specific model. The tester and DevOps engineer also consume `checks`. Default scopes follow `paths.docs`, `paths.contracts` and `paths.tests`. A custom `writes` array replaces a role's defaults. Code and security reviewers may edit only their assigned reports. The spec validator cannot have write scopes. If an existing custom developer uses the reserved name `spec-validator`, rename that role and update its assignments before running `software-factory sync`.
 
 ## Feature permissions
 
@@ -81,6 +88,41 @@ The planner creates the assigned task file and the director updates it. The secu
 ## Role overlays
 
 `.factory/roles/<role-id>.md` is appended to that agent's prompt under "Project-specific guidance". Use it for domain rules (`product-analyst`), API conventions (`technical-designer`), framework idioms (developers) or the deploy procedure (`devops-engineer`).
+
+## Practice skills
+
+`sync` renders six bundled skills into `.opencode/skills/factory-*/`, each with a `NOTICE.md` crediting [Superpowers](https://github.com/obra/superpowers) (MIT), from which they are adapted. Four are practices that roles load before they start. Two are workflows for the [`/factory-intake` and `/factory-diagnose`](how-it-works.md#requirements-intake) commands.
+
+| Practice skill | What it enforces | Default roles |
+|---|---|---|
+| `factory-test-driven-development` | Write a failing test, watch it fail, then write the least code that passes. Report each red-green cycle or an exemption. | developers |
+| `factory-systematic-debugging` | Reproduce and find the root cause before any fix. Three failed fixes for one finding go to the designer. | developers, `devops-engineer`, `test-engineer` |
+| `factory-verification-before-completion` | Run every check fresh before claiming it. Treat reports as claims. | director, developers, `devops-engineer`, `test-engineer`, `tech-writer`, both reviewers, `spec-validator` |
+| `factory-receiving-review` | Verify a finding before acting on it, answer it in its thread and push back with evidence. | developers, `devops-engineer`, `test-engineer`, `tech-writer`, `product-analyst`, `solution-architect`, `technical-designer`, `delivery-planner` |
+
+`practices` maps a role ID to its list. The `developers` key applies to every developer role that has no key of its own, and `factory` is the director. Keys you set replace the default list for that role only; other roles keep their defaults. A role's own `skills` follow its practices in the prompt.
+
+```json
+{
+  "practices": {
+    "data-engineer": ["factory-verification-before-completion"],
+    "tech-writer": []
+  }
+}
+```
+
+Set `"practices": false` to stop assigning practices to any role. The skills stay in `.opencode/skills/` for people and commands to load. Sync refreshes the generated skill files and reports a hand-edited one as a conflict, like an agent. To customize a skill, copy it under a new name, list that name in the role's `skills` and remove the practice from the role.
+
+## Evidence checks
+
+`software-factory handoff` rejects a build PASS unless the handoff carries the evidence below. Both default to `true`.
+
+| Setting | Requirement on a build PASS |
+|---|---|
+| `evidence.tdd` | A `tdd` entry for every assigned task or issue ID: a changed test with an observed red (`FAIL`) and green (`PASS`) run and the one-line failure message, or an exemption with its reason for a change with no behavior. |
+| `evidence.rootCause` | For a fix (issue IDs instead of task IDs), a `rootCause` entry per issue naming the mechanism and an existing project file. |
+
+These checks make the claims explicit and auditable. They cannot prove that a test failed before the code existed. The director reads each exemption and root cause, and the reviewers receive them as claims to verify. The evidence ledger stores only IDs and paths. Turn a setting off for projects that cannot follow it, such as generated-code repositories.
 
 ## Stages
 

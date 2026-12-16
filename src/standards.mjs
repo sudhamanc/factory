@@ -1,5 +1,6 @@
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
+import { practicesFor, roleIds } from './config.mjs';
 
 const skillPath = (name) => `skills/${name}/SKILL.md`;
 const skillDirs = ['.opencode', '.agents', '.claude'];
@@ -77,6 +78,9 @@ export function standards(root, config, { beforeBrief = false } = {}) {
   requireCheck('OpenSpec initialised', Boolean(inspect(root, config.paths.changes)?.isDirectory()), repair);
   requireCheck('OpenSpec skills', skill('openspec-propose') && skill('openspec-archive-change'), repair);
   requireCheck('Architecture brief skill', skill('architecture-brief'), 'run software-factory sync');
+  const practices = new Set(['factory', ...roleIds(config)].flatMap((role) => practicesFor(config, role)));
+  if (practices.size)
+    requireCheck('Practice skills', [...practices].every(skill), 'run software-factory sync');
   if (!beforeBrief) {
     const brief = join(config.paths.docs, 'architecture', 'brief.md');
     requireCheck('Architecture brief', content(brief), `run the solution architect in brief mode to write ${brief}`);
