@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile, rm, realpath, glob } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
@@ -111,11 +112,12 @@ test(
         (_, i) => `| ${i + 1} | ${i ? 'change-' + i : f.id} | ${i} | cap | ${i || '-'} | demo | planned |`,
       ).join('\n'),
     );
+    const run = randomUUID();
     const cli = (...args) =>
       JSON.parse(
         execFileSync(
           process.execPath,
-          [join(import.meta.dirname, '../bin/software-factory.mjs'), 'gate', args[0], 'demo', ...args.slice(1)],
+          [join(import.meta.dirname, '../bin/software-factory.mjs'), 'gate', args[0], run, ...args.slice(1)],
           { cwd: root, encoding: 'utf8', stdio: 'pipe' },
         ),
       );
@@ -235,7 +237,7 @@ test(
       `const source=document.querySelector('#source');source.value='Runner';source.dispatchEvent(new Event('change',{bubbles:true}))`,
     );
     await until(`document.querySelectorAll('#view .line').length === 1`);
-    await click('a[href="#run/demo"]');
+    await click(`a[href="#run/${run}"]`);
     await waitText('Operator log');
     await navigate('threads', 'All worktrees');
     await navigate('insights/cost', 'Usage by change');
@@ -251,7 +253,7 @@ test(
     await navigate('agents', 'Runner activity');
     await waitText('Live OpenCode sessions');
     await waitText('Session history');
-    await click('a[href="#run/demo"]');
+    await click(`a[href="#run/${run}"]`);
     await waitText('Pause');
     await click('[data-action="pause"]');
     await waitText('requested');
