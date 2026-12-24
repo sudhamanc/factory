@@ -84,6 +84,34 @@ const attempt = (fn) => {
   }
 };
 
+// Where the time went, from completed runs only. A run lasts from dispatch until
+// the director recorded its report, so it includes the wait for the director.
+export function timing(runs) {
+  const spans = runs
+    .filter((r) => r.state === 'complete' && Number.isFinite(r.started) && r.time >= r.started)
+    .sort((a, b) => a.started - b.started);
+  if (!spans.length) return null;
+  const minutes = (ms) => Math.round(ms / 6000) / 10;
+  const stages = {};
+  let sum = 0, covered = 0, end = spans[0].started, peak = 0;
+  for (const s of spans) {
+    sum += s.time - s.started;
+    stages[s.stage] = (stages[s.stage] || 0) + s.time - s.started;
+    covered += Math.max(0, s.time - Math.max(end, s.started));
+    end = Math.max(end, s.time);
+    peak = Math.max(peak, spans.filter((o) => o.started <= s.started && o.time > s.started).length);
+  }
+  const elapsed = end - spans[0].started;
+  return {
+    runs: spans.length,
+    elapsedMinutes: minutes(elapsed),
+    runMinutes: minutes(sum),
+    idleMinutes: minutes(elapsed - covered),
+    peakParallel: peak,
+    stageMinutes: Object.fromEntries(Object.entries(stages).map(([k, v]) => [k, minutes(v)])),
+  };
+}
+
 /**
  * Assemble the evidence for one change. `root` is the coordinator. Gate
  * runs live there; the evidence ledger lives in the feature checkout.
@@ -99,13 +127,14 @@ export function diagnose(root, config, change, { checkout = root, now = Date.now
   const runs = rows(controls, 'SELECT data FROM runs')
     .map((r) => JSON.parse(String(r.data)))
     .filter((r) => r?.change === change)
-    .map(({ run, stage, agent, attempt: n, state, assigned, time }) => ({
+    .map(({ run, stage, agent, attempt: n, state, assigned, started, time }) => ({
       run,
       stage,
       agent,
       attempt: n,
       state,
       assigned,
+      started,
       time,
     }));
   const ledger = recordPath(checkout, config.paths.state, 'evidence-' + change + '.sqlite');
@@ -200,6 +229,7 @@ export function diagnose(root, config, change, { checkout = root, now = Date.now
       exemptions: exempt.length,
       rootCauses: practices.filter((p) => p.kind === 'root-cause').length,
     },
+    timing: timing(runs),
     timeline,
     runs,
     results,
@@ -226,6 +256,13 @@ export function format(report) {
       .map(([k, v]) => `${k} ${v}`)
       .join(', ')}`,
   );
+  const t = report.timing;
+  if (t)
+    lines.push(
+      `Time: ${t.elapsedMinutes} min elapsed over ${t.runs} completed runs, ${t.runMinutes} run minutes, ` +
+        `${t.idleMinutes} min with no run active, at most ${t.peakParallel} in parallel`,
+      `By stage (min): ${Object.entries(t.stageMinutes).map(([k, v]) => `${k} ${v}`).join(', ')}`,
+    );
   lines.push(`Validation: ${report.validation}. Evidence: ${report.evidence}.`, '', 'Signals');
   if (!report.signals.length) lines.push('  none');
   for (const s of report.signals)

@@ -49,6 +49,10 @@ When the handoff assigns issue IDs instead of task IDs, you are fixing findings 
 2. Reproduce each defect and find its root cause before changing code.{{#if practice.debugging}} Follow `factory-systematic-debugging`.{{/if}} Write a failing test that reproduces it, then fix the cause.
 3. If three fixes for the same finding have failed, or each fix exposes a new problem elsewhere, stop. Return `CHANGES_REQUESTED` with an issue owned by `technical-designer` that lists each attempt and what it revealed.
 
+## Work next to other sessions
+
+Other developers may be writing in this checkout now. The `siblings:` line names their tasks and files at dispatch, and more may start later. While you iterate, run the focused test for your own files. Run the full checks once your task is done. If they fail only in files another session is writing, do not debug, edit or wait for that work. Rerun the check once. If it still fails only there, report that check as `SKIP` and name the failing files. The director reruns it when the writers stop. A failure your change could have caused is yours.
+
 ## When to stop instead of improvising
 
 - **The design or contract is wrong, missing or contradicts the specs:** stop that task and return `CHANGES_REQUESTED` with an issue owned by `technical-designer`.

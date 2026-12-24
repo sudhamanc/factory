@@ -93,7 +93,7 @@ function conversations(roots, warnings) {
   return [...groups.values()].sort((a, b) => b.ts.localeCompare(a.ts));
 }
 
-export function project(roots, warnings = [], claims = []) {
+export function project(roots, warnings = [], claims = [], limit = undefined) {
   const threads = conversations(roots, warnings),
     cards = new Map(),
     files = new Map();
@@ -131,7 +131,7 @@ export function project(roots, warnings = [], claims = []) {
   const tracks = [...files.values()];
   const archived = new Set(), active = new Set();
   for (const card of cards.values()) (card.archived ? archived : active).add(card.id);
-  const queue = features(tracks, undefined, { claims, archived, active });
+  const queue = features(tracks, undefined, { claims, archived, active, limit });
   const waiting = new Map(queue.waiting.map((item) => [item.id, item.reason]));
   for (const t of tracks)
     for (const r of t.changes) {
@@ -198,7 +198,7 @@ export function project(roots, warnings = [], claims = []) {
   return { cards: [...cards.values()], threads, roots: roots.map(({ key, label }) => ({ key, label })), warnings };
 }
 
-export function reader(base, paths) {
+export function reader(base, paths, limit = undefined) {
   const cache = new Map();
   return async () => {
     const warnings = [],
@@ -268,6 +268,6 @@ export function reader(base, paths) {
         }
     }
     for (const k of cache.keys()) if (!used.has(k)) cache.delete(k);
-    return project(roots, warnings, reservations(base, paths));
+    return project(roots, warnings, reservations(base, paths), limit);
   };
 }

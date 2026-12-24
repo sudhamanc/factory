@@ -41,7 +41,7 @@ The Project plan parses roadmap tables written by the product analyst:
 | 3 | add-portal | Portal | portal | 2, payments 4 | View | planned | web |
 ```
 
-The optional `Writes` column lists comma-separated relative files or directory prefixes. A missing scope reserves the whole project. The dashboard previews the default four-slot queue across roadmaps. The director selects one initiative per dispatch and can use a lower limit.
+The optional `Writes` column lists comma-separated relative files or directory prefixes. A missing scope reserves the whole project. The dashboard previews the configured queue (four features by default) across roadmaps. The director selects one initiative per dispatch and can use a lower limit.
 
 `Depends on` accepts `-`, row numbers (`3`, `8b`), ranges (`2-4`), change ids, `<roadmap> 3`, `<roadmap> (1, 2)`, or a roadmap name for all of its changes. Ambiguous or cyclic references are flagged and excluded from forecasts rather than guessed.
 

@@ -72,7 +72,7 @@ export function board(
   activity = activityProvider(base),
 ) {
   const controls = gate(join(base, config.paths.state), config.loops),
-    read = reader(base, config.paths),
+    read = reader(base, config.paths, config.parallel?.features),
     sessions = new Map();
   let current,
     pending,

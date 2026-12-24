@@ -81,7 +81,7 @@ test('only the assigned specialist can edit each report, including under broad p
   }
   for (const file of ['.factory/config.json', '.opencode/agents/factory.md', 'src/.env', '.git/config'])
     assert.equal(effect(agents, 'frontend-developer', 'edit', file), 'deny');
-  for (const command of ['gate start', 'sync', 'log --change add-export', 'handoff accept', 'evidence write',
+  for (const command of ['gate start', 'sync', 'log --change add-export', 'handoff accept', 'evidence write', 'assign add-export build frontend-developer 1.1',
     'dispatch launch --limit 4 --claim', 'dispatch launch --release fake'])
     assert.equal(effect(agents, 'frontend-developer', 'shell', 'software-factory ' + command), 'deny', command);
   assert.equal(effect(agents, 'code-reviewer', 'shell', 'software-factory evidence digest add-export'), 'allow');

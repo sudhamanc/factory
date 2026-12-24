@@ -57,23 +57,29 @@ export function checkPracticeEvidence(data, config) {
   }
 }
 
-export function validateHandoff(run, data, config) {
-  if (!run || run.state !== 'running' || run.pending || run.dispatch) throw Error('No active, unheld assignment');
-  if (!data || !validRun(run.run) ||
-      ['run', 'change', 'stage', 'agent', 'attempt', 'assigned'].some((field) => data[field] !== run[field]))
-    throw Error('Handoff does not match run, attempt, change, stage, agent or assigned IDs');
-  checkChange(data.change);
-  if ((data.change === 'intake') !== ['brief', 'scope', 'intake'].includes(data.stage)) throw Error('Wrong intake stage');
+// Shared by dispatch and acceptance, so a wrong stage or role fails before the
+// agent runs instead of after it reports.
+export function checkStage(config, { change, stage, agent }) {
+  checkChange(change);
+  if ((change === 'intake') !== ['brief', 'scope', 'intake'].includes(stage)) throw Error('Wrong intake stage');
   const stageOwners = new Map([
     ['brief', 'solution-architect'], ['scope', 'product-analyst'], ['intake', 'product-analyst'], ['requirements', 'product-analyst'],
     ['validate-spec', 'spec-validator'], ['hld', 'solution-architect'], ['lld', 'technical-designer'], ['plan', 'delivery-planner'],
     ['threat-model', config.stages.threatModel && 'security-reviewer'],
     ['docs', config.stages.docs && 'tech-writer'], ['deploy', config.stages.deploy && 'devops-engineer'],
-    ...Array.from(reports, ([stage, [owner]]) => [stage, owner]),
+    ...Array.from(reports, ([name, [owner]]) => [name, owner]),
   ]);
-  if (data.stage === 'build'
-    ? data.agent !== 'devops-engineer' && !Object.hasOwn(config.developers, data.agent)
-    : stageOwners.get(data.stage) !== data.agent) throw Error('Wrong evidence owner or disabled stage');
+  if (stage === 'build'
+    ? agent !== 'devops-engineer' && !Object.hasOwn(config.developers, agent)
+    : stageOwners.get(stage) !== agent) throw Error('Wrong evidence owner or disabled stage');
+}
+
+export function validateHandoff(run, data, config) {
+  if (!run || run.state !== 'running' || run.pending || run.dispatch) throw Error('No active, unheld assignment');
+  if (!data || !validRun(run.run) ||
+      ['run', 'change', 'stage', 'agent', 'attempt', 'assigned'].some((field) => data[field] !== run[field]))
+    throw Error('Handoff does not match run, attempt, change, stage, agent or assigned IDs');
+  checkStage(config, data);
   const owners = new Set(roleIds(config));
   if (!config.stages.docs) owners.delete('tech-writer');
   if (!owners.has(data.agent) || !verdicts.includes(data.status) || !text(data.summary) ||
@@ -114,6 +120,24 @@ export function featureCheckout(root, change) {
   return matches[0][0].slice(9);
 }
 
+/** The plan entries for the assigned task IDs. Issue IDs have no plan entry. */
+export function assignedTasks(root, config, { change, stage, agent, assigned }) {
+  const ids = assigned.split(',').filter(isTask);
+  if (!ids.length) return [];
+  const file = recordPath(root, config.paths.changes, change, 'tasks.md');
+  const features = roadmaps(root, config.paths).flatMap((t) => t.changes).filter((f) => f.id === change);
+  if (features.length !== 1) throw Error('Expected one feature in the roadmap');
+  const tasks = validateTasks(readFileSync(file, 'utf8'), config, features[0].writes, {
+    change,
+    checkPath: (path) => recordPath(root, path),
+  }).flatMap((group) => group.tasks);
+  return ids.map((id) => {
+    const task = tasks.find((t) => t.id === id);
+    if (!task || task.owner !== agent || task.stage !== stage) throw Error('Task owner or stage mismatch');
+    return task;
+  });
+}
+
 function checkTargets(root, config, data) {
   for (const file of [...data.changed, ...data.artifacts]) recordPath(root, file);
   for (const { file } of data.rootCause || [])
@@ -146,21 +170,9 @@ function checkTargets(root, config, data) {
     return;
   }
   if (!['build', 'test', 'docs', 'deploy'].includes(data.stage)) return;
-  const ids = data.assigned.split(',').filter((id) => /^\d+\.\d+$/.test(id));
-  if (!ids.length) return;
-  const file = recordPath(root, config.paths.changes, data.change, 'tasks.md');
-  const features = roadmaps(root, config.paths).flatMap((t) => t.changes).filter((f) => f.id === data.change);
-  if (features.length !== 1) throw Error('Expected one feature in the roadmap');
-  const tasks = validateTasks(readFileSync(file, 'utf8'), config, features[0].writes, {
-    change: data.change,
-    checkPath: (path) => recordPath(root, path),
-  }).flatMap((group) => group.tasks);
-  const allowed = new Set();
-  for (const id of ids) {
-    const task = tasks.find((t) => t.id === id);
-    if (!task || task.owner !== data.agent || task.stage !== data.stage) throw Error('Task owner or stage mismatch');
-    for (const target of task.targets) allowed.add(target);
-  }
+  const tasks = assignedTasks(root, config, data);
+  if (!tasks.length) return;
+  const allowed = new Set(tasks.flatMap((task) => task.targets));
   if (reportPath) allowed.add(reportPath);
   if (data.changed.some((f) => !allowed.has(f))) throw Error('Undeclared changes in handoff');
 }
@@ -182,8 +194,11 @@ export function acceptHandoff(root, config, expected, data) {
   }
 }
 
-export async function main([run, ...extra]) {
-  if (extra.length || !validRun(run) || process.stdin.isTTY) throw Error('Usage: handoff <run-uuid> with JSON on stdin');
+export async function main([run, ...args]) {
+  const record = args[0] === '--record';
+  const decision = record && args[1] === '--decision' ? args[2] : undefined;
+  if (args.length !== (decision ? 3 : record ? 1 : 0) || !validRun(run) || process.stdin.isTTY)
+    throw Error('Usage: handoff <run-uuid> [--record [--decision "<text>"]] with JSON on stdin');
   let input = '';
   let bytes = 0;
   process.stdin.setEncoding('utf8');
@@ -199,7 +214,11 @@ export async function main([run, ...extra]) {
     throw Error('Expected one JSON handoff');
   }
   const { root, config } = project();
-  console.log(JSON.stringify(acceptHandoff(root, config, run, data)));
+  if (!record) return console.log(JSON.stringify(acceptHandoff(root, config, run, data)));
+  const { recordHandoff } = await import('./assign.mjs');
+  const result = await recordHandoff(root, config, run, data, { decision });
+  console.log(JSON.stringify(result));
+  if (result.incomplete) process.exitCode = 1;
 }
 
 export function validation([op, change, source, ...extra]) {

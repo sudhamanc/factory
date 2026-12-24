@@ -149,6 +149,22 @@ export function recordResult(root, config, result) {
   });
 }
 
+/** The passing test receipt for the current code, which a review must cite. */
+export function requireTest(root, config, change) {
+  checkChange(change);
+  const file = ledger(root, config, change);
+  if (!existsSync(file)) throw Error('No test evidence for this change');
+  const validation = requireValidation(root, config, change);
+  const digest = implementationDigest(root, config);
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout=2500');
+    return { digest, testRun: requireResult(db, root, config, change, 'test', digest, validation.key) };
+  } finally {
+    db.close();
+  }
+}
+
 export function requireEvidence(root, config, change) {
   checkChange(change);
   const file = ledger(root, config, change);

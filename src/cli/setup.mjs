@@ -99,6 +99,7 @@ export function init(root, options = {}) {
     paths: DEFAULTS.paths,
     stages: DEFAULTS.stages,
     loops: DEFAULTS.loops,
+    parallel: DEFAULTS.parallel,
     coverage: DEFAULTS.coverage,
     approvals: DEFAULTS.approvals,
     deny: DEFAULTS.deny,

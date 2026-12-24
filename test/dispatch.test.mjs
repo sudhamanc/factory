@@ -67,6 +67,55 @@ test('build batches split one role, defer conflicts and enforce group barriers',
   assert.throws(() => buildTasks(tasks.replace('src/a.js', 'src/../a.js'), DEFAULTS), /relative/);
 });
 
+test('rolling selection refills around running work without breaking order or file ownership', () => {
+  const next = (text, running, limit) => buildTasks(text, DEFAULTS, 'src, web', limit, { running });
+  // 1.2 finished first: refill now, while 1.1 still holds its file and group.
+  const text = tasks.replace('[ ] 1.2', '[x] 1.2');
+  assert.deepEqual(next(text, ['1.1']), { ready: [{ id: '2.1', owner: 'frontend-developer', targets: ['web/ui.js'] }], deferred: ['1.3'] });
+  assert.deepEqual(next(text, ['1.1', '2.1']).ready, []);
+  assert.deepEqual(next(text.replace('[ ] 1.1', '[x] 1.1'), ['2.1']).ready.map((r) => r.id), ['1.3']);
+  // A running task that was just checked off no longer holds anything.
+  assert.deepEqual(next(text.replace('[ ] 1.1', '[x] 1.1'), ['1.1', '2.1']).ready.map((r) => r.id), ['1.3']);
+  assert.throws(() => next(text, ['9.9']), /Unknown running/);
+  assert.throws(() => next(text, ['4.1']), /Unknown running/);
+});
+
+test('[after: ...] replaces the group barrier for one task and validates its references', () => {
+  const plan = [
+    '## 1. Contracts',
+    '- [ ] 1.1 [backend-developer] [files: src/contract.js] Contract — verify: unit',
+    '- [ ] 1.2 [backend-developer] [files: src/slow.js] Slow — verify: unit',
+    '## 2. Domain',
+    '- [ ] 2.1 [backend-developer] [files: src/domain.js] [after: 1.1] Domain — verify: unit',
+    '- [ ] 2.2 [backend-developer] [files: src/plain.js] Plain — verify: unit',
+    '## 3. UI',
+    '- [ ] 3.1 [frontend-developer] [files: web/ui.js] [after: -] UI — verify: unit',
+    '- [ ] 3.2 [backend-developer] [files: src/plain.js] [after: -] Same file — verify: unit',
+    '## 4. Tests',
+    '- [ ] 4.1 [test-engineer] [files: src/a.test.js] Tests — verify: suite',
+  ].join('\n');
+  const ids = (text, running) => {
+    const { ready, deferred } = buildTasks(text, DEFAULTS, 'src, web', 8, { running });
+    return [ready.map((r) => r.id), deferred];
+  };
+  // 3.2 shares a file with the earlier 2.2, so it waits even with [after: -].
+  assert.deepEqual(ids(plan), [['1.1', '1.2', '3.1'], ['2.1', '3.2']]);
+  // 2.1 starts once 1.1 is done, while 1.2 still blocks the unannotated 2.2.
+  assert.deepEqual(ids(plan.replace('[ ] 1.1', '[x] 1.1'), ['1.2', '3.1']), [['2.1'], ['3.2']]);
+  for (const bad of ['[after: 2.2]', '[after: 2.1]', '[after: 9.9]', '[after: ]', '[after:1.1]'])
+    assert.throws(() => buildTasks(plan.replace('[after: 1.1]', bad), DEFAULTS), /after/);
+  assert.throws(() => buildTasks(plan.replace('src/a.test.js]', 'src/a.test.js] [after: 1.1]'), DEFAULTS), /after/);
+});
+
+test('features waiting for a person keep their files but free their slot', () => {
+  const at = (status) => plan(roadmap.replace('planned', status), { limit: 1 });
+  for (const status of ['review', 'blocked', 'integrating']) {
+    assert.deepEqual(at(status).ready.map((c) => c.id), ['add-ui'], status);
+    assert.match(at(status).waiting.find((c) => c.id === 'add-app').reason, /scope with add-api/);
+  }
+  assert.deepEqual(at('in-progress').ready, []);
+});
+
 test('claims persist across retries, surface on the dashboard and release exactly once', (t) => {
   const root = mkdtempSync(join(import.meta.dirname, '.dispatch-'));
   const dirs = new Set(), files = [];
@@ -154,6 +203,10 @@ test('rendered roles require the standards gate, dispatch protocol and one check
   assert.match(director, /standards --before-brief/);
   assert.match(director, /dispatch <initiative-id> --claim/);
   assert.match(director, /--build <id>/);
+  assert.match(director, /--claim --limit 4`/);
+  assert.match(director, /up to 8 calls active/);
+  assert.match(director, /After \*\*each\*\* accepted report, repeat step 1/);
+  assert.match(director, /handoff <expected-run-uuid> --record/);
   assert.match(prompts.get('agents/backend-developer.md'), /resource: "git push \*"\n    effect: deny/);
   assert.match(prompts.get('agents/solution-architect.md'), /architecture-brief/);
 });

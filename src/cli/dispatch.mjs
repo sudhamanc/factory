@@ -72,9 +72,12 @@ function directories(dir) {
   return readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
 }
 
-export function dispatch(root, config, name, { limit = 4, claim = false, release, build, verify, target } = {}) {
+/** @param {Record<string, any>} [options] */
+export function dispatch(root, config, name, options = {}) {
   if (!valid(name)) throw Error('Expected a roadmap id');
+  const { claim = false, release, build, verify, target, running } = options;
   const { paths } = config;
+  const limit = options.limit ?? (build ? config.parallel.agents : config.parallel.features);
   const run = (db) => {
     if (db) db.exec('CREATE TABLE IF NOT EXISTS claims (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
     const claims = db ? readClaims(db) : reservations(root, paths);
@@ -98,6 +101,7 @@ export function dispatch(root, config, name, { limit = 4, claim = false, release
       const file = recordPath(root, paths.changes, feature.id, 'tasks.md');
       return buildTasks(readFileSync(file, 'utf8'), config, feature.writes, limit, {
         change: feature.id,
+        running,
         checkPath: (path) => recordPath(root, path),
       });
     }
@@ -131,11 +135,13 @@ export function main([name, ...args]) {
     else if (key === '--verify' && valid(args[0]) && args[1]) {
       options.verify = args.shift();
       options.target = args.shift();
-    } else if (key === '--limit') options.limit = Number(args.shift());
+    } else if (key === '--running' && args[0]) options.running = args.shift().split(',');
+    else if (key === '--limit') options.limit = Number(args.shift());
     else if ((key === '--release' || key === '--build') && args[0] && !args[0].startsWith('-')) options[key.slice(2)] = args.shift();
-    else throw Error('Usage: dispatch <roadmap> [--limit 1..16] [--claim | --release <uuid> | --build <change> | --verify <change> <target-sha>]');
+    else throw Error('Usage: dispatch <roadmap> [--limit 1..16] [--claim | --release <uuid> | --build <change> [--running <ids>] | --verify <change> <target-sha>]');
   }
   if ([options.claim, options.build, options.release, options.verify].filter(Boolean).length > 1) throw Error('Choose one dispatch operation');
+  if (options.running && !options.build) throw Error('Use --running with --build');
   const { root, config } = project();
   console.log(JSON.stringify(dispatch(root, config, name, options), null, 2));
 }

@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { init } from '../src/cli/setup.mjs';
 import { DEFAULTS, loadConfig } from '../src/config.mjs';
 import { checkIntake, confirmIntake } from '../src/intake.mjs';
-import { diagnose, format } from '../src/diagnose.mjs';
+import { diagnose, format, timing } from '../src/diagnose.mjs';
 import { render } from '../src/render.mjs';
 
 const BIN = join(import.meta.dirname, '../bin/software-factory.mjs');
@@ -140,6 +140,16 @@ async function runRecords(root) {
   evidence.prepare('INSERT INTO practices VALUES (?,?,?,?)').run('r1:1', 'exempt', '1.1', null);
   evidence.close();
 }
+
+test('timing separates run time, idle time and parallelism', () => {
+  const at = (stage, started, time, state = 'complete') => ({ stage, state, started: started * 60000, time: time * 60000 });
+  const runs = [at('plan', 0, 10), at('build', 14, 34), at('build', 15, 20), at('test', 34, 40), at('docs', 40, 90, 'running')];
+  assert.deepEqual(timing(runs), {
+    runs: 4, elapsedMinutes: 40, runMinutes: 41, idleMinutes: 4, peakParallel: 2,
+    stageMinutes: { plan: 10, build: 25, test: 6 },
+  });
+  assert.equal(timing([at('docs', 0, 5, 'running')]), null);
+});
 
 test('diagnosis cites the records behind every signal', async (t) => {
   const root = await project(t);

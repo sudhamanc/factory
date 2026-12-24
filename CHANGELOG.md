@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Faster handoffs and more parallel work, with every existing check kept.
+
+- `assign` and `handoff --record` replace eleven separate director steps per build task with two. `assign` also rejects a wrong owner, stale receipt, held change or second writer before the agent runs.
+- Rolling build dispatch: `dispatch --build <change> --running <ids>` refills free slots after each report instead of after each batch. `[after: 1.1]` lets a task wait for named tasks instead of the whole preceding group.
+- `parallel.features` (4) and `parallel.agents` (8, previously a fixed four calls). Features waiting for a person or a merge no longer use a slot.
+- Debugging and receiving-review practices load when they apply instead of in every session. Both reviews finish before one combined fix round starts.
+- `diagnose` reports minutes per stage, idle minutes and peak parallel runs.
+- Upgrade: run `software-factory sync` and start a fresh OpenCode session. Existing plans and configuration keep working.
+
 Engineering practices adapted from [Superpowers](https://github.com/obra/superpowers) v7.1.0 (MIT), bound to factory handoffs and evidence.
 
 - Bundled skills rendered into `.opencode/skills/factory-*/` with a license notice: test-driven development, systematic debugging, verification before completion and receiving review, plus the requirements-intake and run-diagnosis workflows.

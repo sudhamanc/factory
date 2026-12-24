@@ -17,11 +17,13 @@ Setup
 
 Daily use
   dispatch <roadmap-id> [--limit <n>]  Show eligible features and blocked work
-    [--claim | --release <uuid> | --build <change> | --verify <change> <target-sha>]
+    [--claim | --release <uuid> | --build <change> [--running <ids>] | --verify <change> <target-sha>]
   dashboard [--port 4711]          Mission control for this project
   board <command> …                Collaboration board (post, reply, threads, show, ack, fix, verify, close, reopen)
   log --change <id> …              Append a factory log entry; \`log check\` audits logs
+  assign <change> <stage> <agent> [ids]  Check and register one dispatch and print its handoff block
   handoff <run-uuid>               Validate one JSON report from stdin in the coordinator
+    [--record [--decision <text>]]   and log it, tick its tasks, post its status and complete the run
   validation digest <change> <source.md>  Hash proposal, scenarios and independent source
   validation check <change>        Require a current independent spec review
   evidence digest|check <change>   Hash the feature checkout or verify test and review evidence
@@ -144,6 +146,8 @@ Next steps
       return (await import('../src/cli/board.mjs')).main(args);
     case 'log':
       return (await import('../src/cli/log.mjs')).main(args);
+    case 'assign':
+      return (await import('../src/cli/assign.mjs')).main(args);
     case 'handoff':
       return (await import('../src/cli/handoff.mjs')).main(args);
     case 'validation':

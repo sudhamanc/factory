@@ -21,6 +21,9 @@ function overlaps(one, two) {
   if (!one.length || !two.length) return true; // legacy or unknown scope is exclusive
   return one.some((a) => two.some((b) => within(a, b) || within(b, a)));
 }
+// These features wait for a person or a merge, so no agent is working on them.
+// They keep their write scope but not their capacity slot.
+const PARKED = /^(blocked|review|integrating)$/i;
 const keys = (list) => list.map((s) => s.toLowerCase());
 
 export function features(tracks, name, { limit = 4, claims = [], archived = new Set(), active = new Set() } = {}) {
@@ -47,6 +50,7 @@ export function features(tracks, name, { limit = 4, claims = [], archived = new 
     }
   }
   for (const id of active) if (!occupied.has(id)) occupied.set(id, []);
+  let slots = limit - [...occupied.keys()].filter((id) => !PARKED.test(ids.get(id)?.status)).length;
   const ready = [], waiting = [], done = [];
   for (const c of candidates) {
     const resources = scopes.get(c.id);
@@ -63,11 +67,12 @@ export function features(tracks, name, { limit = 4, claims = [], archived = new 
     if (!reason) {
       const conflict = [...occupied].find(([, scope]) => overlaps(resources, scope));
       if (conflict) reason = 'Shared or unknown scope with ' + conflict[0];
-      else if (occupied.size >= limit) reason = 'Capacity reached';
+      else if (slots <= 0) reason = 'Capacity reached';
     }
     if (reason) waiting.push({ id: c.id, reason });
     else {
       occupied.set(c.id, resources);
+      slots--;
       ready.push({ id: c.id, agent: 'product-analyst', stage: 'requirements', branch: 'change/' + c.id, resources });
     }
   }
@@ -108,6 +113,7 @@ export function validateTasks(text, config, writes, { change, checkPath } = {}) 
     posix.join(docs, 'requirements'), board, roadmaps, state,
   ]);
   const seen = new Set();
+  const builds = new Set();
   const groups = [];
   let group, releaseOwner;
   for (const line of text.split(/\r?\n/)) {
@@ -137,8 +143,14 @@ export function validateTasks(text, config, writes, { change, checkPath } = {}) 
     else if (owner !== 'devops-engineer' && !Object.hasOwn(config.developers, owner))
       throw Error('Unknown or disabled task owner for ' + id);
 
-    const files = /^\[files: ([^\]]+)\]\s+.+/.exec(body);
+    const files = /^\[files: ([^\]]+)\](?:\s+\[after: ([^\]]+)\])?\s+.+/.exec(body);
     if (!files || !/\bverify:\s*\S/.test(body)) throw Error('Missing files or verification for ' + id);
+    if (files[2] === undefined && /\[after\b/i.test(body)) throw Error('Malformed [after: ...] for ' + id);
+    // Only earlier build tasks can be named, so the order cannot form a cycle.
+    const after = files[2] === undefined ? undefined : files[2].trim() === '-' ? [] : files[2].split(',').map((s) => s.trim());
+    if (after && (stage !== 'build' || after.some((ref) => !builds.has(ref))))
+      throw Error('Expected [after: ...] to name earlier build tasks for ' + id);
+    if (stage === 'build') builds.add(id);
     const targets = paths(files[1]);
     const globs = roleWrites(config, owner);
     for (const file of targets) {
@@ -156,28 +168,44 @@ export function validateTasks(text, config, writes, { change, checkPath } = {}) 
         releaseOwner = id;
       }
     }
-    group.tasks.push({ id, owner, targets, stage, done: checked !== ' ' });
+    group.tasks.push({ id, owner, targets, stage, done: checked !== ' ', ...(after ? { after } : {}) });
   }
   if (!seen.size) throw Error('No tasks found');
   return groups;
 }
 
-// The first incomplete group is a barrier unless consecutive groups opt into
-// parallel execution. Only a single coordinator writes the shared checkboxes.
-export function buildTasks(text, config, writes, limit = 4, options) {
+// Select the next build tasks. A task with [after: ...] waits only for the tasks
+// it names. Any other task follows group order: the first incomplete group is a
+// barrier unless consecutive groups opt into parallel execution. `running` tasks
+// are still unchecked, so they hold their group and files without being selected
+// again. Call this after every accepted report, not once per batch.
+/** @param {Record<string, any>} [options] */
+export function buildTasks(text, config, writes, limit = 4, options = {}) {
+  const { running = [] } = options;
   if (!Number.isInteger(limit) || limit < 1 || limit > 16) throw Error('Expected --limit 1 through 16');
   const groups = validateTasks(text, config, writes, options);
-  const ready = [], deferred = [];
-  let first;
+  const open = [];
+  let first, barrier = false;
   for (const g of groups) {
     const build = g.tasks.filter((t) => t.stage === 'build' && !t.done);
     if (!build.length) continue;
     first ||= g;
-    if (g !== first && !(g.parallel && first.parallel)) break;
-    for (const { id, owner, targets } of build) {
-      if (ready.length >= limit || ready.some((t) => overlaps(keys(t.targets), keys(targets)))) deferred.push(id);
-      else ready.push({ id, owner, targets });
-    }
+    if (g !== first && !(g.parallel && first.parallel)) barrier = true;
+    for (const task of build) open.push({ ...task, reached: !barrier });
+  }
+  const builds = new Set(groups.flatMap((g) => g.tasks).filter((t) => t.stage === 'build').map((t) => t.id));
+  for (const id of running) if (!builds.has(id)) throw Error('Unknown running build task ' + id);
+  const pending = new Set(open.map((t) => t.id));
+  const active = open.filter((t) => running.includes(t.id));
+  const collides = (task, others) => others.some((t) => t.id !== task.id && overlaps(keys(t.targets), keys(task.targets)));
+  const ready = [], deferred = [];
+  for (const [i, task] of open.entries()) {
+    if (running.includes(task.id) || (!task.after && !task.reached)) continue;
+    const { id, owner, targets } = task;
+    // Shared files keep document order, even for tasks in unreached groups.
+    if (task.after?.some((ref) => pending.has(ref)) || collides(task, open.slice(0, i)) || collides(task, active) ||
+        ready.length >= limit) deferred.push(id);
+    else ready.push({ id, owner, targets });
   }
   return { ready, deferred };
 }

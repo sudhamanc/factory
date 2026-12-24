@@ -25,6 +25,7 @@ async function edit(root, fn) {
 }
 const skillLine = (text) =>
   /Load these skills with the skill tool before you start and follow them: (.*)\./.exec(text)?.[1] ?? '';
+const laterLine = (text) => /Load these skills only when they apply, and always before you act: (.*)\./.exec(text)?.[1] ?? '';
 
 test('bundled skills stay small, self-contained and free of upstream workflow instructions', () => {
   for (const name of PRACTICES) assert.ok(BUNDLED_SKILLS.includes(name), name);
@@ -52,13 +53,19 @@ test('init renders practice skills with notices and assigns them to roles', asyn
   assert.match(await read(root, '.opencode/skills/factory-test-driven-development/SKILL.md'), /"tdd": \[/);
   assert.match(await read(root, '.opencode/skills/factory-systematic-debugging/SKILL.md'), /"rootCause": \[/);
   const developer = skillLine(await read(root, '.opencode/agents/software-engineer.md'));
-  for (const name of PRACTICES) assert.match(developer, new RegExp('`' + name + '`'));
+  assert.equal(developer, '`factory-test-driven-development`, `factory-verification-before-completion`');
+  // Fix-only practices stay assigned, but load on their trigger.
+  const later = laterLine(await read(root, '.opencode/agents/software-engineer.md'));
+  assert.match(later, /`factory-systematic-debugging` before you investigate or fix/);
+  assert.match(later, /`factory-receiving-review` when the assignment forwards findings/);
   assert.equal(
     skillLine(await read(root, '.opencode/agents/code-reviewer.md')),
     '`factory-verification-before-completion`',
   );
   assert.match(skillLine(await read(root, '.opencode/agents/factory.md')), /factory-verification-before-completion/);
-  assert.match(skillLine(await read(root, '.opencode/agents/product-analyst.md')), /factory-receiving-review/);
+  const analyst = await read(root, '.opencode/agents/product-analyst.md');
+  assert.equal(skillLine(analyst), '');
+  assert.match(laterLine(analyst), /factory-receiving-review/);
   assert.ok(standards(root, DEFAULTS).find((c) => c.name === 'Practice skills').pass);
   assert.deepEqual(sync(root).written, []);
 });
@@ -77,7 +84,14 @@ test('practices configuration: per-role overrides, project skills and opt-out', 
   );
   // Roles without their own key keep the defaults.
   assert.match(skillLine(await read(root, '.opencode/agents/software-engineer.md')), /factory-test-driven-development/);
+  // Listing a practice in the role's own skills loads it up front.
   await edit(root, (c) => {
+    c.developers['software-engineer'].skills = ['factory-systematic-debugging'];
+  });
+  sync(root);
+  assert.match(skillLine(await read(root, '.opencode/agents/software-engineer.md')), /factory-systematic-debugging/);
+  await edit(root, (c) => {
+    c.developers['software-engineer'].skills = [];
     c.practices = false;
   });
   const result = sync(root);
@@ -98,6 +112,7 @@ test('practices, evidence and model settings are validated', () => {
   );
   assert.throws(() => validate(config({ practices: 'all' })), /practices: expected false/);
   assert.throws(() => validate(config({ evidence: { tdd: 'yes' } })), /evidence\.tdd/);
+  for (const agents of [0, 17, '8']) assert.throws(() => validate(config({ parallel: { agents } })), /parallel\.agents/);
   assert.throws(() => validate(config({ roles: { 'code-reviewer': { writes: [], model: 'gpt' } } })), /model/);
   assert.throws(
     () => validate(config({ roles: { 'code-reviewer': { writes: [], model: 'a/b"\nmode: primary' } } })),

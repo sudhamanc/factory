@@ -50,7 +50,7 @@ Read the cited log lines and reports yourself. Open each cited thread with
 | Stumbles | Where did runs block, retry or go stale, and what was the stated reason? |
 | Evidence quality | Were exemptions justified? Did root causes match the fixes? Were receipts stale? |
 | Instruction conflicts | Did an approval, scope rule or loop limit stop progress? |
-| Time and cost | What do log timestamps show? If Langfuse tracing is on, name the trace filter (`change=<id>`) for the person to open; do not read credentials. |
+| Time and cost | What does `timing` show: which stages took longest, how long no run was active, and how many ran in parallel? A run includes the wait until the director recorded it. If Langfuse tracing is on, name the trace filter (`change=<id>`) for the person to open; do not read credentials. |
 
 Discard any finding you cannot tie to a log line, thread ID, run ID or
 evidence key.

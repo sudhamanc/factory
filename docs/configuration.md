@@ -22,6 +22,7 @@ Everything project-specific lives in `.factory/config.json` (plus optional `.fac
   },
   "stages": { "threatModel": true, "docs": true, "deploy": false },
   "loops": { "test": 3, "review": 2, "design": 2 },
+  "parallel": { "features": 4, "agents": 8 },  // simultaneous features, and specialist sessions across them
   "coverage": 80,
   "approvals": ["git push *", "git reset --hard *", "git clean *", "rm -rf *"],
   "deny": ["sudo *"],
@@ -91,7 +92,7 @@ The planner creates the assigned task file and the director updates it. The secu
 
 ## Practice skills
 
-`sync` renders six bundled skills into `.opencode/skills/factory-*/`, each with a `NOTICE.md` crediting [Superpowers](https://github.com/obra/superpowers) (MIT), from which they are adapted. Four are practices that roles load before they start. Two are workflows for the [`/factory-intake` and `/factory-diagnose`](how-it-works.md#requirements-intake) commands.
+`sync` renders six bundled skills into `.opencode/skills/factory-*/`, each with a `NOTICE.md` crediting [Superpowers](https://github.com/obra/superpowers) (MIT), from which they are adapted. Four are practices for the roles below. Test-driven development and verification load before a role starts. Debugging loads before a role investigates a failure, and receiving review loads when an assignment forwards findings. To load either one up front, list it in the role's own `skills`. Two are workflows for the [`/factory-intake` and `/factory-diagnose`](how-it-works.md#requirements-intake) commands.
 
 | Practice skill | What it enforces | Default roles |
 |---|---|---|
@@ -123,6 +124,15 @@ Set `"practices": false` to stop assigning practices to any role. The skills sta
 | `evidence.rootCause` | For a fix (issue IDs instead of task IDs), a `rootCause` entry per issue naming the mechanism and an existing project file. |
 
 These checks make the claims explicit and auditable. They cannot prove that a test failed before the code existed. The director reads each exemption and root cause, and the reviewers receive them as claims to verify. The evidence ledger stores only IDs and paths. Turn a setting off for projects that cannot follow it, such as generated-code repositories.
+
+## Parallel work
+
+| Setting | Effect |
+|---|---|
+| `parallel.features` | Default limit for `dispatch --claim`. A feature whose roadmap status is `blocked`, `review` or `integrating` keeps its files reserved but uses no slot. |
+| `parallel.agents` | How many specialist sessions the director keeps active across all features, and the default limit for `dispatch --build`. |
+
+Both accept 1–16. More sessions reach model rate limits sooner and run more test suites at once on your machine. Lower `agents` if you see either. Run `software-factory sync` after a change.
 
 ## Stages
 

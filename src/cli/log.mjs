@@ -28,8 +28,8 @@
  * `log` writes to <root>/<paths.changes>/<id>/factory/log.md (default root:
  * the project containing .factory/config.json). `check` scans every git worktree of the repo.
  */
-import { readdir, readFile, mkdir } from 'node:fs/promises';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -147,10 +147,7 @@ async function cmdLog(args) {
     console.error('log requires --change --stage --agent --status --summary');
     process.exit(2);
   }
-  if (!validChange(change)) throw Error('Invalid change ID');
-  if ([stage, agent, status, args.ts].some((value) => /[\r\n·]/.test(value))) throw Error('Invalid log header');
-  if ([summary, args.artifacts, args.issues, args.decision].some((value) => /^##\s+\d+\./m.test(value)))
-    throw Error('Unexpected log entry in field');
+  checkEntry(args);
   if (!STATUSES.includes(status)) {
     console.error(
       `warning: non-standard status "${status}" (expected one of ${STATUSES.join(', ')}); the board will still render it as in-progress`,
@@ -192,12 +189,30 @@ async function cmdLog(args) {
     );
     process.exit(1);
   }
-  const factoryDir = recordPath(changeDir, 'factory');
-  const logPath = recordPath(changeDir, 'factory', 'log.md');
-  if (args['dry-run']) return appendEntry(args, logPath);
-  await mkdir(factoryDir, { recursive: true });
+  if (args['dry-run']) return appendEntry(args, recordPath(changeDir, 'factory', 'log.md'));
+  const { n, file } = recordEntry(root, CONFIG, args);
+  console.log(`appended entry ${n} (${stage} · ${agent} · ${status}) to ${file}`);
+}
+
+/**
+ * Reject values that could forge or split a log heading.
+ * @param {Record<string, any>} entry
+ */
+export function checkEntry({ change, stage, agent, status, summary, ts, artifacts, issues, decision }) {
+  if (!validChange(change)) throw Error('Invalid change ID');
+  if ([stage, agent, status, ts].some((value) => /[\r\n·]/.test(value))) throw Error('Invalid log header');
+  if ([summary, artifacts, issues, decision].some((value) => /^##\s+\d+\./m.test(value)))
+    throw Error('Unexpected log entry in field');
+}
+
+/** Append one entry to the log of a change that exists in `root`. */
+export function recordEntry(root, config, args) {
+  checkEntry(args);
+  const { changes, state } = config.paths;
+  mkdirSync(recordPath(root, changes, args.change, 'factory'), { recursive: true });
+  const file = recordPath(root, changes, args.change, 'factory', 'log.md');
   // Serialize numbering and append together. Other changes use independent locks.
-  withLogLock(root, CONFIG.paths.state, change, () => appendEntry(args, logPath));
+  return { n: withLogLock(root, state, args.change, () => appendEntry(args, file)), file };
 }
 
 function appendEntry(args, logPath) {
@@ -230,7 +245,7 @@ function appendEntry(args, logPath) {
   }
   const sep = text && !text.endsWith('\n') ? '\n' : '';
   appendFileSync(logPath, sep + block, 'utf8');
-  console.log(`appended entry ${nextN} (${stage} · ${agent} · ${status}) to ${logPath}`);
+  return nextN;
 }
 
 // ------------------------------------------------------------------ check

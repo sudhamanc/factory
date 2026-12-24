@@ -46,6 +46,9 @@ export const DEFAULTS = {
   },
   stages: { threatModel: true, docs: true, deploy: false },
   loops: { test: 3, review: 2, design: 2 },
+  // Upper bounds on simultaneous work: features in progress, and specialist
+  // sessions across all of them. Two reviewers per feature need two sessions.
+  parallel: { features: 4, agents: 8 },
   coverage: 80,
   approvals: ['git push *', 'git reset --hard *', 'git clean *', 'rm -rf *'],
   deny: ['sudo *'],
@@ -246,6 +249,10 @@ export function validate(config) {
   }
   for (const key of Object.keys(DEFAULTS.stages))
     if (typeof config.stages?.[key] !== 'boolean') errors.push('stages.' + key + ': expected a boolean');
+  for (const key of Object.keys(DEFAULTS.parallel)) {
+    const n = config.parallel?.[key];
+    if (!Number.isInteger(n) || n < 1 || n > 16) errors.push('parallel.' + key + ': expected an integer from 1 through 16');
+  }
   if (config.stages?.deploy || config.deployment !== undefined) validateDeployment(errors, config.deployment);
   if (!strings(config.approvals) || !strings(config.deny)) errors.push('approvals and deny must be lists of commands');
   if (!literalCommand(config.cli)) errors.push('cli: expected a literal command');

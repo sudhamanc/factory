@@ -11,6 +11,13 @@ export const BUNDLED_SKILLS = readdirSync(join(TEMPLATES, 'skills'), { withFileT
   .filter((entry) => entry.isDirectory() && entry.name.startsWith('factory-'))
   .map((entry) => entry.name)
   .sort();
+// Practices for an event that most assignments never meet. Loading them up front
+// costs every session a tool call and context, so prompts name the trigger instead.
+const [, DEBUGGING, , REVIEW] = PRACTICES;
+const ON_DEMAND = {
+  [DEBUGGING]: 'before you investigate or fix a failing check, a defect or any unexpected behavior',
+  [REVIEW]: 'when the assignment forwards findings, defects, contradictions or board challenges about your work',
+};
 const PALETTE = ['#16a34a', '#db2777', '#ca8a04', '#0891b2', '#7c2d12', '#4f46e5'];
 
 const read = (...p) => readFileSync(join(TEMPLATES, ...p), 'utf8');
@@ -148,7 +155,7 @@ export function permissions(role, config, writes, change) {
   }
   if (role !== 'factory') {
     for (const cli of new Set(['software-factory', config.cli])) {
-      for (const action of ['log', 'gate', 'handoff', 'evidence', 'validation', 'lessons', 'sync', 'init', 'diagnose', 'intake']) {
+      for (const action of ['log', 'gate', 'handoff', 'evidence', 'validation', 'lessons', 'sync', 'init', 'diagnose', 'intake', 'assign']) {
         const command = cli + ' ' + action;
         rules.push(rule('shell', command, 'deny'), rule('shell', command + ' *', 'deny'));
       }
@@ -223,6 +230,7 @@ export function render(root, config, { change } = {}) {
     openspec: config.openspec,
     ...config.paths,
     loops: config.loops,
+    parallel: config.parallel,
     coverage: config.coverage,
     threatModel: config.stages.threatModel,
     deploy: config.stages.deploy,
@@ -238,7 +246,9 @@ export function render(root, config, { change } = {}) {
   };
   const roleVars = (role, spec = {}, kind = role) => {
     const practices = practicesFor(config, role);
-    const skills = [...new Set([...practices, ...(spec.skills || [])])];
+    // A project that lists a practice in the role's own `skills` always loads it.
+    const later = practices.filter((name) => ON_DEMAND[name] && !spec.skills?.includes(name));
+    const skills = [...new Set([...practices, ...(spec.skills || [])])].filter((name) => !later.includes(name));
     const [tdd, debugging, verification, review] = PRACTICES.map((name) => practices.includes(name));
     return {
     ...base,
@@ -247,9 +257,11 @@ export function render(root, config, { change } = {}) {
     practice: { tdd, debugging, verification, review, any: practices.length > 0 },
     // Build-stage roles return TDD and root-cause evidence in their handoffs.
     builds: kind === 'developer' || role === 'devops-engineer',
-    skills: skills.length
+    skills: (skills.length
       ? `- Load these skills with the skill tool before you start and follow them: ${skills.map(code).join(', ')}.`
-      : '',
+      : '') + (later.length
+      ? `${skills.length ? '\n' : ''}- Load these skills only when they apply, and always before you act: ${later.map((name) => code(name) + ' ' + ON_DEMAND[name]).join('; ')}.`
+      : ''),
     writes: bullets(globs(spec.writes || []).map(code)) || '- No source files. Only your change records.',
     checks:
       bullets((spec.checks || []).map(code), '   ') ||

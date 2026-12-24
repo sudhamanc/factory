@@ -80,13 +80,13 @@ function parseArgs(argv) {
   return args;
 }
 
-async function loadMessages() {
-  if (!existsSync(MSG_DIR)) return [];
-  const files = (await readdir(MSG_DIR)).filter((f) => f.endsWith('.json')).sort();
+export async function loadMessages(dir = MSG_DIR) {
+  if (!existsSync(dir)) return [];
+  const files = (await readdir(dir)).filter((f) => f.endsWith('.json')).sort();
   const msgs = [];
   for (const f of files) {
     try {
-      const msg = JSON.parse(await readFile(recordPath(MSG_DIR, f), 'utf8'));
+      const msg = JSON.parse(await readFile(recordPath(dir, f), 'utf8'));
       if (msg && f === `${msg.id}.json`) msgs.push(msg);
     } catch {
       /* skip corrupt entries rather than dying */
@@ -97,22 +97,22 @@ async function loadMessages() {
 
 // Existing messages (including imported branches) set a lower bound. Only
 // the shared reservation below can arbitrate simultaneous cross-tree posts.
-async function boardSequence() {
+async function boardSequence(root, config) {
   let max = 0;
-  const dirs = new Set([MSG_DIR]);
+  const dirs = new Set([recordPath(root, config.paths.board)]);
   let commonDir;
   try {
-    const { stdout } = await execFileP('git', ['rev-parse', '--git-common-dir'], { cwd: ROOT });
-    commonDir = path.resolve(ROOT, stdout.trimEnd());
+    const { stdout } = await execFileP('git', ['rev-parse', '--git-common-dir'], { cwd: root });
+    commonDir = path.resolve(root, stdout.trimEnd());
   } catch (error) {
     // No Git repository: exclusive file creation suffices in a single tree.
     if (error.code !== 'ENOENT' && !error.stderr?.includes('not a git repository')) throw error;
   }
   if (commonDir) {
-    const { stdout } = await execFileP('git', ['worktree', 'list', '--porcelain', '-z'], { cwd: ROOT });
+    const { stdout } = await execFileP('git', ['worktree', 'list', '--porcelain', '-z'], { cwd: root });
     for (const line of stdout.split('\0')) {
       if (line.startsWith('worktree ')) {
-        dirs.add(recordPath(line.slice('worktree '.length), CONFIG.paths.board));
+        dirs.add(recordPath(line.slice('worktree '.length), config.paths.board));
       }
     }
   }
@@ -138,14 +138,15 @@ async function boardSequence() {
  * the exclusive `wx` create makes exactly one win and the loser retries with
  * the next id. Returns the saved message with its final id.
  */
-async function saveMessageUnique(msg) {
-  const { commonDir, minimum } = await boardSequence();
-  await mkdir(MSG_DIR, { recursive: true });
+async function saveMessageUnique(msg, root = ROOT, config = CONFIG) {
+  const dir = recordPath(root, config.paths.board);
+  const { commonDir, minimum } = await boardSequence(root, config);
+  await mkdir(dir, { recursive: true });
   let n = minimum;
   for (let attempt = 0; attempt < 500; attempt++) {
     if (commonDir) n = reserveMessageId(commonDir, n);
     const id = `m-${String(n).padStart(4, '0')}`;
-    const file = path.join(MSG_DIR, `${id}.json`);
+    const file = path.join(dir, `${id}.json`);
     try {
       const handle = await open(file, 'wx');
       try {
@@ -163,6 +164,31 @@ async function saveMessageUnique(msg) {
     }
   }
   throw new Error('could not allocate a message id after 500 attempts');
+}
+
+/** Post a director status message. Status messages have no lifecycle. */
+export async function postStatus(root, config, { change, run, stage, subject, body = '' }) {
+  return saveMessageUnique(
+    {
+      ts: new Date().toISOString(),
+      author: 'factory',
+      kind: 'status',
+      thread: null,
+      subject,
+      body,
+      refs: [],
+      to: [],
+      ...boardScope({ change, run }),
+      stage,
+      severity: null,
+      owner: null,
+      status: 'n/a',
+      resolved: false,
+      resolvedBy: null,
+    },
+    root,
+    config,
+  );
 }
 
 // Legacy write (used by resolve/reopen which mutate an existing message).
