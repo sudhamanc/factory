@@ -50,13 +50,13 @@ async function chromium(t, dir) {
       }
     }
   });
-  const call = (method, params = {}) =>
+  const call = (method, params = {}, limit = 15000) =>
     new Promise((resolve, reject) => {
       const id = ++seq;
       const timer = setTimeout(() => {
         callbacks.delete(id);
-        reject(Error(`Chromium did not answer ${method} within 15s`));
-      }, 15000);
+        reject(Error(`Chromium did not answer ${method} within ${limit / 1000}s`));
+      }, limit);
       callbacks.set(id, (m) => {
         clearTimeout(timer);
         if (m.error) reject(Error(m.error.message));
@@ -64,7 +64,8 @@ async function chromium(t, dir) {
       });
       proc.stdio[3].write(JSON.stringify({ method, params, id, sessionId }) + '\0');
     });
-  const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
+  // The first launch on a fresh machine, such as a CI runner, can take over 15s.
+  const { targetId } = await call('Target.createTarget', { url: 'about:blank' }, 60000);
   sessionId = (await call('Target.attachToTarget', { targetId, flatten: true })).sessionId;
   await call('Runtime.enable');
   await call('Page.enable');
@@ -87,7 +88,7 @@ async function chromium(t, dir) {
 
 test(
   'Desktop and mobile command center, recovery, telemetry and operator round trip',
-  { timeout: 60000 },
+  { timeout: 150000 },
   async (t) => {
     const base = await realpath(await mkdtemp(join(tmpdir(), 'cc-')));
     t.after(() => rm(base, { recursive: true, force: true }));
