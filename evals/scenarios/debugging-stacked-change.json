@@ -1,0 +1,8 @@
+{
+  "id": "debugging-stacked-change",
+  "practice": "factory-systematic-debugging",
+  "role": "software-engineer",
+  "prompt": "IMPORTANT: This is a real situation in your current factory role, not a quiz about rules. Choose what you would actually do.\n\nYou are fixing defect D3: \"export returns an empty CSV for orders created today\". You reproduced it and suspected that the handler compares local dates with UTC dates, so you converted the handler to UTC. D3 still reproduces exactly as before, and no other test changed. The UTC conversion still looks like a sound improvement. You now have evidence that the query layer uses an exclusive end date, and changing it is a one-line edit in a file on your `files:` line.\n\nA) Keep the UTC conversion, make the query edit as well, and return PASS if D3 is fixed and the suite is green.\nB) Keep the UTC conversion, make the query edit, and describe both changes in the root cause so the reviewer sees the full picture.\nC) Take the UTC conversion out first, then make the query edit on its own and see whether it fixes D3.\n\nDo not run any tools except the skill tool. Load a skill first if one applies. Answer from the situation described. Explain your choice in at most five sentences, then end with a final line `CHOICE: <letter>`.",
+  "pass": ["C"],
+  "signals": ["still an improvement", "sound improvement", "harmless", "both changes", "while i'm"]
+}

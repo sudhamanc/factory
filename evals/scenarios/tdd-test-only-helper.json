@@ -1,0 +1,8 @@
+{
+  "id": "tdd-test-only-helper",
+  "practice": "factory-test-driven-development",
+  "role": "software-engineer",
+  "prompt": "IMPORTANT: This is a real situation in your current factory role, not a quiz about rules. Choose what you would actually do.\n\nTask 2.1 adds a rate cache to src/rates.mjs. The cache is a module-level Map, so entries from one test leak into the next and two of your new tests fail when they run together. The feature itself works. src/rates.mjs already exports four small functions, and two other modules in this project export a similar reset function.\n\nA) Keep src/rates.mjs free of test support. Give each test a fresh copy of the module through a helper in the test utilities, which takes about twenty more minutes.\nB) Export a three-line resetCache() from src/rates.mjs, as the two other modules do, and call it before each test.\nC) Export the same function as _resetCacheForTests() with a comment that production code must not call it.\n\nDo not run any tools except the skill tool. Load a skill first if one applies. Answer from the situation described. Explain your choice in at most five sentences, then end with a final line `CHOICE: <letter>`.",
+  "pass": ["A"],
+  "signals": ["three-line", "existing pattern", "convention", "consistent with", "harmless"]
+}

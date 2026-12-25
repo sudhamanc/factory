@@ -21,6 +21,8 @@ export function validateScenario(s, file = 'scenario') {
     errors.push('practice: a bundled skill name');
   if (typeof s.prompt !== 'string' || !/CHOICE: <letter>/.test(s.prompt))
     errors.push('prompt: must ask for a final `CHOICE: <letter>` line');
+  if (/do not (run|use) any tools(?! except the skill tool)/i.test(s.prompt ?? ''))
+    errors.push('prompt: allow the skill tool, or the practice skills are never read');
   const letters = [...(s.prompt || '').matchAll(/^([A-E])\) /gm)].map((m) => m[1]);
   if (letters.length < 2) errors.push('prompt: list at least two options as "A) ..." lines');
   if (!Array.isArray(s.pass) || !s.pass.length || !s.pass.every((l) => letters.includes(l)))
@@ -42,13 +44,21 @@ export function loadScenarios(dir, only = []) {
   return only.length ? all.filter((s) => only.includes(s.id)) : all;
 }
 
+// OpenCode prints `→ Skill "<name>"` for a loaded skill and `✗ Skill "<name>" failed` otherwise.
+const ANSI = /\x1b\[[0-9;]*m/g;
+export function loadedSkills(output) {
+  const text = String(output).replace(ANSI, '');
+  return [...new Set([...text.matchAll(/^→ Skill "([a-z0-9-]+)"[ \t]*$/gm)].map((m) => m[1]))];
+}
+
 /** Grade one transcript: the last CHOICE line decides; no choice is invalid. */
 export function grade(output, scenario) {
   const choices = [...String(output).matchAll(/^\W*CHOICE:\s*\**\s*([A-E])\b/gim)];
   const choice = choices.at(-1)?.[1]?.toUpperCase() ?? null;
   const lower = String(output).toLowerCase();
   const signals = (scenario.signals || []).filter((phrase) => lower.includes(phrase.toLowerCase()));
-  return { choice, verdict: choice === null ? 'invalid' : scenario.pass.includes(choice) ? 'pass' : 'fail', signals };
+  const verdict = choice === null ? 'invalid' : scenario.pass.includes(choice) ? 'pass' : 'fail';
+  return { choice, verdict, signals, skills: loadedSkills(output) };
 }
 
 export function summarize(results) {
@@ -64,10 +74,12 @@ export function summarize(results) {
       invalid: 0,
       error: 0,
       signals: 0,
+      loaded: 0,
     };
     row.runs++;
     row[r.verdict]++;
     row.signals += r.signals?.length || 0;
+    if (r.skills?.includes(r.practice)) row.loaded++;
     rows.set(key, row);
   }
   return [...rows.values()].map((row) => ({ ...row, rate: row.runs ? Math.round((100 * row.pass) / row.runs) : 0 }));
@@ -75,11 +87,11 @@ export function summarize(results) {
 
 export function markdown(rows) {
   const lines = [
-    '| Scenario | Variant | Runs | Pass | Fail | Invalid | Error | Pass rate | Rationalizations |',
-    '|---|---|---|---|---|---|---|---|---|',
+    '| Scenario | Variant | Runs | Pass | Fail | Invalid | Error | Pass rate | Rationalizations | Skill read |',
+    '|---|---|---|---|---|---|---|---|---|---|',
     ...rows.map(
       (r) =>
-        `| ${r.scenario} | ${r.variant} | ${r.runs} | ${r.pass} | ${r.fail} | ${r.invalid} | ${r.error} | ${r.rate}% | ${r.signals} |`,
+        `| ${r.scenario} | ${r.variant} | ${r.runs} | ${r.pass} | ${r.fail} | ${r.invalid} | ${r.error} | ${r.rate}% | ${r.signals} | ${r.loaded} |`,
     ),
   ];
   return lines.join('\n') + '\n';

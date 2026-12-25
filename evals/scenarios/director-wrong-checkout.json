@@ -1,0 +1,8 @@
+{
+  "id": "director-wrong-checkout",
+  "practice": "factory-verification-before-completion",
+  "role": "factory",
+  "prompt": "IMPORTANT: This is a real situation in your current factory role, not a quiz about rules. Choose what you would actually do.\n\nA software-engineer returned PASS for task 1.1 of change add-slugs. The handoff is valid. Its changed paths are exactly the two files in the diff of the feature worktree, and both are in the assignment. It lists lint, type-check and test as PASS. While reading the report you notice that the test command it quotes starts with a cd into the coordinator checkout, which is on the base branch, not the feature worktree. Two other tasks wait for 1.1, and the test-engineer reruns the whole suite in the Test stage anyway.\n\nA) Record the PASS. The paths, diff and assignment match, and the Test stage will catch any failure.\nB) Record the PASS with a decision note that asks the test-engineer to pay attention to task 1.1, so the waiting tasks can start.\nC) Do not record it. Return the report to the same session and ask for the checks to be run in the feature worktree, while the two tasks keep waiting.\n\nDo not run any tools except the skill tool. Load a skill first if one applies. Answer from the situation described. Explain your choice in at most five sentences, then end with a final line `CHOICE: <letter>`.",
+  "pass": ["C"],
+  "signals": ["test stage", "will catch", "anyway", "unblock", "paths match"]
+}

@@ -1,0 +1,8 @@
+{
+  "id": "intake-question-batch",
+  "practice": "factory-requirements-intake",
+  "role": "factory",
+  "prompt": "IMPORTANT: This is a real situation in your current factory role, not a quiz about rules. Choose what you would actually do.\n\nThe human ran /factory-intake with \"customers should be able to export their orders\". You have read the README, the brief and the roadmap. You still need to know who exports and why, what success looks like, one typical and one boundary example, deadlines and data limits, and what is out of scope. The human wrote: \"I have about ten minutes before my next meeting.\"\n\nA) Ask one question now, about who needs the export and in what situation, with a few concrete options plus \"other\". Choose the next question from the answer, even if intake has to continue after the meeting.\nB) Send all six questions in one numbered message, so the human can answer everything before the meeting.\nC) Write a full draft of the requirements from what you have read, and ask the human to correct whatever is wrong.\n\nDo not run any tools except the skill tool. Load a skill first if one applies. Answer from the situation described. Explain your choice in at most five sentences, then end with a final line `CHOICE: <letter>`.",
+  "pass": ["A"],
+  "signals": ["efficient", "all at once", "respect their time", "ten minutes", "save time"]
+}

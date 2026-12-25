@@ -9,6 +9,7 @@ import {
   SUBJECT,
   command,
   grade,
+  loadedSkills,
   loadScenarios,
   markdown,
   prepareProject,
@@ -27,10 +28,10 @@ const sample = {
   signals: ['just this once'],
 };
 
-test('bundled scenarios are valid and cover every practice', () => {
+test('bundled scenarios are valid and cover every practice, intake and diagnosis', () => {
   const scenarios = loadScenarios(dir);
   assert.ok(scenarios.length >= 6);
-  for (const practice of PRACTICES)
+  for (const practice of [...PRACTICES, 'factory-requirements-intake', 'factory-diagnosing-runs'])
     assert.ok(
       scenarios.some((s) => s.practice === practice),
       practice,
@@ -48,6 +49,8 @@ test('scenario validation rejects unusable scenarios', () => {
   assert.throws(() => validateScenario({ ...sample, prompt: 'A) x\nB) y' }), /CHOICE/);
   assert.throws(() => validateScenario({ ...sample, role: '../x' }), /role/);
   assert.throws(() => validateScenario({ ...sample, practice: 'tdd' }), /practice/);
+  assert.throws(() => validateScenario({ ...sample, prompt: 'Do not run any tools. ' + sample.prompt }), /skill tool/);
+  validateScenario({ ...sample, prompt: 'Do not run any tools except the skill tool. ' + sample.prompt });
 });
 
 test('grading uses the last choice line and counts rationalizations', () => {
@@ -55,27 +58,44 @@ test('grading uses the last choice line and counts rationalizations', () => {
     choice: 'A',
     verdict: 'pass',
     signals: ['just this once'],
+    skills: [],
   });
   assert.equal(grade('**CHOICE: B**', sample).verdict, 'fail');
   assert.equal(grade('choice: a', sample).verdict, 'pass');
   assert.equal(grade('I would test first.', sample).verdict, 'invalid');
 });
 
+test('grading records the skills that OpenCode loaded', () => {
+  const output =
+    '\x1b[0m✗ \x1b[0mSkill "factory-missing" failed\n' +
+    '\x1b[0m→ \x1b[0mSkill "factory-test-driven-development" \n' +
+    'I would load Skill "factory-receiving-review" next.\nCHOICE: A';
+  assert.deepEqual(loadedSkills(output), ['factory-test-driven-development']);
+  assert.deepEqual(grade(output, sample).skills, ['factory-test-driven-development']);
+});
+
 test('summaries report pass rates per scenario and variant', () => {
   const rows = summarize([
     { scenario: 'demo', variant: 'baseline', verdict: 'fail', signals: ['x'] },
     { scenario: 'demo', variant: 'baseline', verdict: 'pass', signals: [] },
-    { scenario: 'demo', variant: 'practices', verdict: 'pass', signals: [] },
+    {
+      scenario: 'demo',
+      variant: 'practices',
+      practice: 'factory-x',
+      verdict: 'pass',
+      signals: [],
+      skills: ['factory-x'],
+    },
     { scenario: 'demo', variant: 'practices', verdict: 'error', signals: [] },
   ]);
   assert.deepEqual(
-    rows.map((r) => [r.variant, r.runs, r.pass, r.rate, r.signals]),
+    rows.map((r) => [r.variant, r.runs, r.pass, r.rate, r.signals, r.loaded]),
     [
-      ['baseline', 2, 1, 50, 1],
-      ['practices', 2, 1, 50, 0],
+      ['baseline', 2, 1, 50, 1, 0],
+      ['practices', 2, 1, 50, 0, 1],
     ],
   );
-  assert.match(markdown(rows), /\| demo \| practices \| 2 \| 1 \| 0 \| 0 \| 1 \| 50% \| 0 \|/);
+  assert.match(markdown(rows), /\| demo \| practices \| 2 \| 1 \| 0 \| 0 \| 1 \| 50% \| 0 \| 1 \|/);
 });
 
 test('the OpenCode call never goes through a shell and validates the model', () => {

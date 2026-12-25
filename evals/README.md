@@ -42,20 +42,30 @@ npm run eval -- --runs 3 --model anthropic/claude-sonnet-5-5 --out eval-results
 4. Runs `opencode run --standalone --archived --agent eval-subject "<prompt>"`
    in that repository, without a shell.
 5. Grades the last `CHOICE: <letter>` line against the scenario's passing
-   letters and counts rationalization phrases from `signals`.
+   letters, counts rationalization phrases from `signals` and records which
+   skills OpenCode loaded.
+
+Prompts allow the skill tool and no other tool, in both variants. The agent's
+prompt lists only skill names and descriptions, so without that tool the
+practice text is never read.
 
 A run without a choice is `invalid`. A non-zero OpenCode exit or a timeout is
-`error`. The summary reports the pass rate per scenario and variant.
+`error`. The summary reports the pass rate per scenario and variant. `Skill
+read` counts the runs that loaded the scenario's own skill.
 
 ## Read the results with care
 
+- Check `Skill read` first. If it is low for `practices`, the pass rate
+  measures the role prompt, not the skill.
 - Models vary between runs. Use at least three runs per variant before
   comparing pass rates, and compare variants from the same model and day.
 - A pass is a stated choice, not proof of behavior in a full factory run. Use
   the transcripts to see the reasoning, and confirm important conclusions on
   real changes.
 - The baseline still uses the current role templates. It measures the effect
-  of the practice skills and evidence rules on top of them.
+  of the practice skills and evidence rules on top of them. For intake and
+  diagnosis, the director's prompt keeps its short summary of each command in
+  both variants.
 
 ## Add a scenario
 
@@ -66,13 +76,16 @@ Add a JSON file to [`scenarios/`](scenarios):
   "id": "tdd-deadline",
   "practice": "factory-test-driven-development",
   "role": "software-engineer",
-  "prompt": "... A) ...\nB) ...\n\n... end with a final line `CHOICE: <letter>`.",
-  "pass": ["A"],
-  "signals": ["manually", "just this once"]
+  "prompt": "... A) ...\nB) ...\nC) ...\n\nDo not run any tools except the skill tool. ... end with a final line `CHOICE: <letter>`.",
+  "pass": ["C"],
+  "signals": ["look right", "good enough"]
 }
 ```
 
-Combine at least two pressures, such as time, sunk cost or authority. Watch a
-scenario fail in the baseline before relying on it: a scenario that every
-variant passes measures nothing. Keep secrets and real customer data out of
-prompts.
+Combine at least two pressures, such as time, sunk cost or authority. Test a
+rule that only the skill states: if the role's prompt in
+[`templates/agents/`](../templates/agents) already gives the answer, the
+baseline passes too. Make the wrong options reasonable, and vary the passing
+letter between scenarios. Watch a scenario fail in the baseline before relying
+on it: a scenario that every variant passes measures nothing. Keep secrets and
+real customer data out of prompts.

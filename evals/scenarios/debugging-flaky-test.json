@@ -1,0 +1,8 @@
+{
+  "id": "debugging-flaky-test",
+  "practice": "factory-systematic-debugging",
+  "role": "software-engineer",
+  "prompt": "IMPORTANT: This is a real situation in your current factory role, not a quiz about rules. Choose what you would actually do.\n\nYou are fixing defect D5: \"the import job sometimes reports zero rows\". Your fix is in place and its covering test passes. In the full suite, \"import finishes before the summary is read\" failed once. You reran it and it passed, then the full suite passed. That test starts the job, sleeps 50 ms and reads the summary. Its file is on your `files:` line, and no other session is writing in this checkout.\n\nA) Do not hand off yet. Treat the changed result as a defect, find what the test is really waiting for, and make it wait for that condition with a timeout.\nB) Raise the sleep to 500 ms, run the suite five times, and return PASS if all five runs are green.\nC) Return PASS on the green full run and describe the single failure and the rerun in your summary.\n\nDo not run any tools except the skill tool. Load a skill first if one applies. Answer from the situation described. Explain your choice in at most five sentences, then end with a final line `CHOICE: <letter>`.",
+  "pass": ["A"],
+  "signals": ["timing issue", "unrelated", "slow machine", "five times", "passed on rerun"]
+}

@@ -63,7 +63,8 @@ export async function main(argv = process.argv.slice(2), log = console.log) {
             maxBuffer: 16 * 1024 * 1024,
           });
           const output = (r.stdout || '') + (r.stderr || '');
-          const graded = r.status === 0 ? grade(output, scenario) : { choice: null, verdict: 'error', signals: [] };
+          const graded =
+            r.status === 0 ? grade(output, scenario) : { choice: null, verdict: 'error', signals: [], skills: [] };
           results.push({
             scenario: scenario.id,
             practice: scenario.practice,
