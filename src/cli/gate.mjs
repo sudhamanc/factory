@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { gate, checkpoint } from '../dashboard/control.mjs';
 import { validChange, validRun } from '../identity.mjs';
-import { project } from '../config.mjs';
+import { coordinator } from '../coordinator.mjs';
 
 const ERRORS = {
   invalid:
@@ -21,7 +21,7 @@ export async function main([op, run, change, stage, agent, assigned, ...extra]) 
     console.log(USAGE);
     return;
   }
-  const { root, config } = project(process.cwd());
+  const { root, config } = coordinator(process.cwd());
   const g = gate(join(root, config.paths.state), config.loops);
   try {
     if (op === 'start' && (extra.length || !validRun(run) || (change !== 'intake' && !validChange(change))))

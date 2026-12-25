@@ -155,7 +155,7 @@ export function permissions(role, config, writes, change) {
   }
   if (role !== 'factory') {
     for (const cli of new Set(['software-factory', config.cli])) {
-      for (const action of ['log', 'gate', 'handoff', 'evidence', 'validation', 'lessons', 'sync', 'init', 'diagnose', 'intake', 'assign']) {
+      for (const action of ['log', 'gate', 'handoff', 'evidence', 'validation', 'lessons', 'sync', 'init', 'diagnose', 'intake', 'assign', 'feature']) {
         const command = cli + ' ' + action;
         rules.push(rule('shell', command, 'deny'), rule('shell', command + ' *', 'deny'));
       }
@@ -176,6 +176,8 @@ export function permissions(role, config, writes, change) {
       rules.push(rule('shell', cli + ' lessons *', 'deny'), rule('shell', cli + ' lessons save', 'allow'));
       // Only a person confirms intake, from their own terminal.
       rules.push(rule('shell', cli + ' intake confirm', 'deny'), rule('shell', cli + ' intake confirm *', 'deny'));
+      // A person opens feature sessions. The command starts an interactive terminal.
+      rules.push(rule('shell', cli + ' feature *', 'deny'));
     }
   }
   for (const cmd of guarded) rules.push(rule('shell', cmd, role === 'factory' ? 'ask' : 'deny'));
@@ -206,7 +208,7 @@ function notes(root, role) {
   return `\n## Project-specific guidance\n\n${readFileSync(file, 'utf8').trim()}\n`;
 }
 
-export function render(root, config, { change } = {}) {
+export function render(root, config, /** @type {{ change?: string }} */ { change } = {}) {
   validate(config);
   verifyCheckout(root, change);
   const developers = Object.entries(config.developers);

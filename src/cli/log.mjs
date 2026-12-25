@@ -94,6 +94,10 @@ function parseEntries(text) {
   return entries;
 }
 
+// Git reports a local offset and the board writes UTC, so compare instants, not text.
+const ms = (ts) => Date.parse(ts) || 0;
+const later = (a, b) => (ms(b) > ms(a) ? b : a);
+
 async function lastCommitTs(root) {
   try {
     const { stdout } = await execFileP('git', ['log', '-1', '--format=%cI'], { cwd: root });
@@ -116,7 +120,7 @@ async function latestBoardTs(root, changeId) {
     try {
       const m = JSON.parse(await readFile(path.join(dir, f), 'utf8'));
       const hay = `${m.subject || ''} ${m.body || ''} ${(m.refs || []).join(' ')}`;
-      if (hay.includes(changeId) && m.ts && m.ts > latest) latest = m.ts;
+      if (hay.includes(changeId) && m.ts) latest = later(latest, m.ts);
     } catch {
       /* skip */
     }
@@ -294,7 +298,7 @@ async function cmdCheck(args) {
           entries = [];
         }
         const last = entries[entries.length - 1];
-        if (last && last.ts > bestTs) {
+        if (last && ms(last.ts) > ms(bestTs)) {
           bestTs = last.ts;
           root = r;
         }
@@ -334,14 +338,14 @@ async function cmdCheck(args) {
     const last = entries[entries.length - 1] || null;
     const commitTs = await lastCommitTs(root);
     const boardTs = await latestBoardTs(root, id);
-    const activityTs = [commitTs, boardTs].filter(Boolean).sort().pop() || '';
+    const activityTs = later(commitTs, boardTs);
     let stale = false;
     let reason = '';
     if (!last) {
       stale = true;
       reason = logExists ? 'log has no parseable entry' : 'NO factory log';
-    } else if (activityTs && activityTs > last.ts) {
-      const gapMin = (Date.parse(activityTs) - Date.parse(last.ts)) / 60000;
+    } else if (ms(activityTs) > ms(last.ts)) {
+      const gapMin = (ms(activityTs) - ms(last.ts)) / 60000;
       if (gapMin > staleHours * 60) {
         stale = true;
         reason = `last entry ${Math.round(gapMin / 60)}h behind activity`;

@@ -36,7 +36,7 @@
     "format": "prettier --write ."
   },
   "dependencies": {
-    "@opencode/plugin": "2.4.5",
+    "@opencode/plugin": "2.6.7",
     "@langfuse/otel": "^6.2.0",
     "@langfuse/tracing": "^6.2.0",
     "@opentelemetry/sdk-node": ">=0.202.0 <0.300.0"

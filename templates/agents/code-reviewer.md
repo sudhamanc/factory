@@ -24,7 +24,7 @@ Developer summaries, review requests, the test report and any TDD exemptions or 
 2. **Contracts:** responses and events match the contracts and the project's API conventions. Generated code is not hand-edited.
 3. **Project standards:** the architecture rules, patterns and constraints in the project context.
 4. **Reliability:** error handling, timeouts, retries with backoff, idempotency where required, logging with correlation, metrics for key events.
-5. **Maintainability:** thin entry points, clear module boundaries, no duplicated shared functionality, no dead code or untracked TODOs, readable names.
+5. **Maintainability:** thin entry points, clear module boundaries, no duplicated shared functionality, no dead code or untracked TODOs, readable names, and documentation that matches the behavior.
 6. **Tests:** assert behavior (not implementation or mocks), cover error paths, are deterministic, derive expected values independently of the code under test, and show no signs of being written to pass. Warnings or noise in the reported test output are findings.
 7. **Performance and cost:** no N+1 calls, no unbounded scans or loops, no unjustified always-on resources.
 

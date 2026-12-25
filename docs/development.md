@@ -8,7 +8,8 @@ src/config.mjs             config defaults (practices, evidence), loading, valid
 src/render.mjs             template engine, permission rendering and bundled skills
 src/diagnose.mjs           read-only run diagnosis with cited records
 src/intake.mjs             human confirmation receipts for requirements documents
-src/cli/                   setup (init/sync/doctor), board, log, gate, assign and handoff (dispatch, practice evidence, recording)
+src/coordinator.mjs        link from a feature checkout to the coordinator's ledger
+src/cli/                   feature sessions, setup (init/sync/doctor), board, log, gate, assign and handoff (dispatch, practice evidence, recording)
 src/dashboard/             local HTTP server and browser app (no build step)
 src/telemetry/             Langfuse credential resolution (plugin + dashboard)
 templates/agents/          agent prompts; developer.md is shared by every developer role

@@ -81,7 +81,7 @@ test('only the assigned specialist can edit each report, including under broad p
   }
   for (const file of ['.factory/config.json', '.opencode/agents/factory.md', 'src/.env', '.git/config'])
     assert.equal(effect(agents, 'frontend-developer', 'edit', file), 'deny');
-  for (const command of ['gate start', 'sync', 'log --change add-export', 'handoff accept', 'evidence write', 'assign add-export build frontend-developer 1.1',
+  for (const command of ['gate start', 'sync', 'log --change add-export', 'handoff accept', 'evidence write', 'assign add-export build frontend-developer 1.1', 'feature start add-export',
     'dispatch launch --limit 4 --claim', 'dispatch launch --release fake'])
     assert.equal(effect(agents, 'frontend-developer', 'shell', 'software-factory ' + command), 'deny', command);
   assert.equal(effect(agents, 'code-reviewer', 'shell', 'software-factory evidence digest add-export'), 'allow');
@@ -125,6 +125,7 @@ test('the validator cannot author specifications, delegate, edit profiles or sub
     assert.equal(effect(scoped, role, 'shell', cmd), 'deny');
   assert.equal(effect(scoped, 'factory', 'shell', 'software-factory lessons list'), 'deny');
   assert.equal(effect(scoped, 'factory', 'shell', 'software-factory lessons save'), 'allow');
+  assert.equal(effect(scoped, 'factory', 'shell', 'software-factory feature start add-export'), 'deny');
   assert.equal(effect(scoped, 'backend-developer', 'shell', 'software-factory lessons save'), 'deny');
   assert.equal([...files(cfg).keys()].filter(f => f.startsWith('agents/')).length, 13);
   assert.match(prompt(scoped, role), /counterexample/);

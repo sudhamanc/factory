@@ -25,6 +25,9 @@ jobs:
         run: npm ci
       - name: Lint
         run: npm run lint
+      - name: Type check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run typecheck
       - name: CLI tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run test:cli

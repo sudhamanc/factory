@@ -103,15 +103,40 @@ export function verifyFiles(feature, config, files) {
   }
 }
 
-// Validate the complete plan before selecting a batch. Later stages and checked
-// tasks must be safe even when the current batch is full or a group is blocked.
-export function validateTasks(text, config, writes, { change, checkPath } = {}) {
-  const scope = writes && writes !== '-' ? paths(writes) : null;
+// One file an owner may write: outside every record path, and inside both the
+// role's scope and the feature's reservation.
+function checkTarget(file, config, scope, { id, owner, stage, change, checkPath }) {
   const { changes, board, roadmaps, state, docs } = config.paths;
+  checkPath?.(file);
+  // Isolated reports belong to one role and change. Never let an overly
+  // broad project glob grant access to the coordinator or peer reports.
+  const report = stage === 'test' || stage === 'deploy';
+  if (change && report && file === posix.join(changes, change, 'factory', stage + '-report.md')) return;
   const reserved = keys([
     changes, posix.join(posix.dirname(changes), 'specs'), posix.join(docs, 'architecture/brief.md'),
     posix.join(docs, 'requirements'), board, roadmaps, state,
   ]);
+  if (reserved.some((dir) => within(file.toLowerCase(), dir))) throw Error('Reserved record path for ' + id);
+  if (/\.(?:key|pem)$|(?:^|\/)(?:id_rsa|id_ed25519)$/i.test(file)) throw Error('Protected path for ' + id);
+  if (!roleWrites(config, owner).some((glob) => posix.matchesGlob(file, glob))) throw Error('Outside ' + owner + ' scope for ' + id);
+  if (scope && !scope.some((s) => within(file, s))) throw Error('Outside feature scope for ' + id);
+}
+
+/** Check the files the director declares for a fix. Issue IDs have no plan entry to read them from. */
+export function fixTargets(text, config, writes, { stage, agent, assigned, change, checkPath }) {
+  const files = [...new Set(paths(text))];
+  const scope = writes && writes !== '-' ? paths(writes) : null;
+  for (const file of files) {
+    checkTarget(file, config, scope, { id: assigned, owner: agent, stage, change, checkPath });
+    if (file.toLowerCase() === 'changelog.md' && (stage !== 'docs' || !scope)) throw Error('Reserve CHANGELOG.md for one integration writer');
+  }
+  return files;
+}
+
+// Validate the complete plan before selecting a batch. Later stages and checked
+// tasks must be safe even when the current batch is full or a group is blocked.
+export function validateTasks(text, config, writes, /** @type {{ change?: string, checkPath?: (path: string) => unknown }} */ { change, checkPath } = {}) {
+  const scope = writes && writes !== '-' ? paths(writes) : null;
   const seen = new Set();
   const builds = new Set();
   const groups = [];
@@ -152,17 +177,8 @@ export function validateTasks(text, config, writes, { change, checkPath } = {}) 
       throw Error('Expected [after: ...] to name earlier build tasks for ' + id);
     if (stage === 'build') builds.add(id);
     const targets = paths(files[1]);
-    const globs = roleWrites(config, owner);
     for (const file of targets) {
-      checkPath?.(file);
-      // Isolated reports belong to one role and change. Never let an overly
-      // broad project glob grant access to the coordinator or peer reports.
-      const report = stage === 'test' || stage === 'deploy';
-      if (change && report && file === posix.join(changes, change, 'factory', stage + '-report.md')) continue;
-      if (reserved.some((dir) => within(file.toLowerCase(), dir))) throw Error('Reserved record path for ' + id);
-      if (/\.(?:key|pem)$|(?:^|\/)(?:id_rsa|id_ed25519)$/i.test(file)) throw Error('Protected path for ' + id);
-      if (!globs.some((glob) => posix.matchesGlob(file, glob))) throw Error('Outside ' + owner + ' scope for ' + id);
-      if (scope && !scope.some((s) => within(file, s))) throw Error('Outside feature scope for ' + id);
+      checkTarget(file, config, scope, { id, owner, stage, change, checkPath });
       if (file.toLowerCase() === 'changelog.md') {
         if (stage !== 'docs' || !scope || releaseOwner) throw Error('Reserve CHANGELOG.md for one integration writer');
         releaseOwner = id;

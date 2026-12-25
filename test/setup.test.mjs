@@ -157,7 +157,7 @@ test('sync follows configuration: roles, stages, overlays and hand-written files
   assert.match(data, /resource: "pipelines\/\*"/);
   const factory = await read(root, '.opencode/agents/factory.md');
   assert.doesNotMatch(factory, /Threat model \(`security-reviewer`/);
-  assert.doesNotMatch(factory, /Stage 10: Docs/);
+  assert.doesNotMatch(factory, /Stage 8: Docs/);
   assert.match(factory, /Stage 11: Deploy/);
   assert.match(factory, /`\[data-engineer\]`/);
   assert.match(await read(root, '.opencode/agents/devops-engineer.md'), /## Mode `deploy`/);

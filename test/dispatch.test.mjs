@@ -204,7 +204,7 @@ test('rendered roles require the standards gate, dispatch protocol and one check
   assert.match(director, /dispatch <initiative-id> --claim/);
   assert.match(director, /--build <id>/);
   assert.match(director, /--claim --limit 4`/);
-  assert.match(director, /up to 8 calls active/);
+  assert.match(director, /allows 8 running agents/);
   assert.match(director, /After \*\*each\*\* accepted report, repeat step 1/);
   assert.match(director, /handoff <expected-run-uuid> --record/);
   assert.match(prompts.get('agents/backend-developer.md'), /resource: "git push \*"\n    effect: deny/);

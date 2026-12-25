@@ -5,11 +5,10 @@
 ```mermaid
 flowchart LR
   I[Intake] --> F[Project standards and architecture brief] --> S[Feature roadmap] --> R[Requirements] --> C[Independent spec validation] --> H[HLD] --> L[LLD] --> T[Threat model] --> P[Plan]
-  P --> B[Build] --> Q[Test] --> V[Code + security review] --> D[Docs] --> X[Deploy] --> A[Archive]
+  P --> B[Build] --> D[Docs] --> Q[Test] --> V[Code + security review] --> X[Deploy] --> A[Archive]
   C -- counterexample --> R
   Q -- defects --> B
   V -- findings --> B
-  D -- covered files changed --> Q
 ```
 
 | Stage | Agent | Output | Gate |
@@ -22,9 +21,9 @@ flowchart LR
 | Threat model* | security-reviewer | `factory/threat-model.md` | PASS (≤ 2 cycles) |
 | Plan | delivery-planner | `tasks.md` with global constraints, review focus, and `[owner]`, `[files: ...]` and `verify:` per task | validate every stage and write scope |
 | Build | developer roles, devops | code, unit tests, verified task ids, `tdd` and `rootCause` evidence | all build tasks ticked |
+| Docs* | tech-writer | READMEs, runbooks, demo script, changelog for the assigned owner | PASS, before testing so the approvals cover it |
 | Test | test-engineer | tests, `factory/test-report.md` | every scenario and review-focus item traced, coverage (≤ 3 cycles) |
 | Review | code-reviewer + security-reviewer | `review-code.md`, `review-security.md` | both PASS (≤ 2 cycles) |
-| Docs* | tech-writer | READMEs, runbooks, demo script, changelog for the assigned owner | PASS |
 | Deploy* | devops-engineer | `factory/deploy-report.md` | smoke green, or skip/decline recorded |
 | Archive | factory | archived change, roadmap `done` | Definition of Done |
 
@@ -60,7 +59,7 @@ flowchart LR
 
 - **Plan.** `tasks.md` opens with `## Global constraints` (binding values copied verbatim) and `## Review focus` (up to five inputs the specs leave open, each pinned to a test). The test engineer traces both.
 - **Build.** Developers write each test first and watch it fail. The build handoff carries a `tdd` entry per assigned ID. The director accepts an exemption only for a change with no behavior.
-- **Fix rounds.** A fix assignment carries issue IDs. The owner reproduces the defect, records the root cause in `rootCause` and writes a failing test before the fix. The director resumes the owner's session for early rounds and starts a fresh session on the last permitted round with the full finding history. A finding that survives three fix attempts goes to `technical-designer` as a design issue.
+- **Fix rounds.** A fix assignment carries issue IDs and the exact files it may change, declared with `assign … --files <a,b>`. `assign` refuses an issue or file that another agent holds, and a PASS that changed any other file is rejected. The owner reproduces the defect, records the root cause in `rootCause` and writes a failing test before the fix. The director resumes the owner's session for early rounds and starts a fresh session on the last permitted round with the full finding history. A finding that survives three fix attempts goes to `technical-designer` as a design issue.
 - **Review.** Reviewers treat summaries, exemptions and root causes as claims, classify spec gaps as Missing, Extra or Misunderstood, and never lower a severity because of a stated rationale. Owners verify each finding before acting and push back with evidence in its thread.
 
 ## Diagnosing a run
@@ -80,21 +79,31 @@ The [eval harness](../evals/README.md) checks whether prompts change what a mode
 
 ## Parallel delivery
 
-The product analyst splits the requirement into demoable features before design. Even a single atomic outcome gets a roadmap row. Each feature is one OpenSpec change. The director dispatches OpenCode subagents. The CLI selects and reserves work locally. It does not launch agents, create branches or contact GitHub.
+The product analyst splits the requirement into demoable features before design. Even a single atomic outcome gets a roadmap row. Each feature is one OpenSpec change. The director dispatches OpenCode subagents. The CLI selects and reserves work locally. It does not contact GitHub, and only `feature start`, which you run yourself, creates a branch or opens a session.
 
 1. Preview the [roadmap](dashboard.md) from one coordinator checkout with `software-factory dispatch launch` for `docs/roadmap/launch.md`. Use lowercase kebab-case ids, comma-separated capability names, explicit dependencies and a final `Writes` column of literal project-relative files or directory prefixes. Include shared contracts, tests and lockfiles. A missing scope requires exclusive access.
-2. After the standards gate, `software-factory dispatch launch --claim --limit 4` reserves independent features in one SQLite transaction. Limits are 1–16, default [`parallel.features`](configuration.md#parallel-work). Only the new ready set may start. Active features and existing reservations consume slots, except features waiting for a person or a merge (`blocked`, `review`, `integrating`), which keep only their files. Missing archive evidence, dependency cycles, path overlaps and shared capabilities prevent unsafe dispatch. The director separately limits active calls across features.
-3. For each feature use a dedicated [Git worktree](https://git-scm.com/docs/git-worktree) on `change/<id>` from an approved base containing the plan and project standards. In the feature checkout run `software-factory sync --change add-export` for the example feature, then open a fresh session to load the generated role permissions. Verify the target checkout before every assignment. Keep gate commands and roadmap edits in the coordinator. If worktrees cannot be isolated, use a limit of one.
+2. After the standards gate, `software-factory dispatch launch --claim --limit 4` reserves independent features in one SQLite transaction. Limits are 1–16, default [`parallel.features`](configuration.md#parallel-work). Only the new ready set may start. Active features and existing reservations consume slots, except features waiting for a person or a merge (`blocked`, `review`, `integrating`), which keep only their files. Missing archive evidence, dependency cycles, path overlaps and shared capabilities prevent unsafe dispatch. `assign` separately limits running agents across all features to `parallel.agents`.
+3. Commit the plan and project standards, then run `software-factory feature start add-export` in a separate terminal for each reserved feature. See [feature sessions](#feature-sessions). Keep reservations and roadmap edits in the coordinator.
 4. In the feature checkout, `software-factory dispatch launch --build add-export` validates the branch and task plan. A build task looks like `- [ ] 1.1 [backend-developer] [files: src/export.js, src/export.test.js] Export CSV (req: export) — verify: unit tests`. Use numbered groups. Consecutive groups marked `(parallel)` can share a batch. A task with `[after: 1.1, 2.3]` straight after its file list waits only for the build tasks it names, and `[after: -]` waits for none. Shared files always keep plan order. Even one specialist can take several independent assignments. Only the director checks off verified work. It recomputes after each accepted report and passes the tasks still in progress with `--running 1.2,2.1`, so one slow task does not hold back unrelated work.
 5. Require explicit approval for Git writes and GitHub actions. Use one reviewed PR per feature. After the final evidence check, use `software-factory sync` in the feature checkout to restore the neutral prompts before committing. Run `software-factory sync --check` to confirm. In its checkout, run `software-factory dispatch launch --verify add-export <target-sha>` with the latest full target commit SHA. This read-only check requires the feature branch, a clean checkout, an up-to-date base and a nonempty diff inside the declared scope. It returns the exact head for review. Verify the target and PR head again before integration. Run required checks against the latest integration base using the [GitHub merge queue](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-a-pull-request-with-a-merge-queue) where configured. Otherwise integrate one PR at a time and retest when the base changes. Stop and replan if actual edits exceed declared scope.
 
 Reservations persist in the coordinator's ignored state directory. All directors must use the same checkout. After interruption, preview the roadmap and reconcile each current claim against its worktree, session and gate. A timeout never authorizes a second writer. Once integrated, verify the archive in the coordinator, mark the row `done`, and run `software-factory dispatch launch --release <claim-uuid>`. For canceled work, stop all writers before releasing and reconcile any remaining active change. Releasing alone does not complete a feature.
 
+### Feature sessions
+
+An OpenCode subagent always works in its parent session's directory, so one director cannot run agents in several worktrees. `software-factory feature start <change>` gives each reserved feature its own director. Run it in the coordinator checkout, once per terminal. Agents are not permitted to run it.
+
+1. It requires a reservation from `dispatch --claim`, and committed setup files and roadmap row. It creates a [Git worktree](https://git-scm.com/docs/git-worktree) on `change/<id>` from the current commit, by default at `../<project>-worktrees/<id>` (`--path` changes it).
+2. It runs `sync --change <id>` and the standards check there, and links the worktree to the coordinator in its ignored state directory.
+3. It opens OpenCode there with the `factory` agent. Running the command again reopens the same session. `--no-open` only prepares the worktree.
+
+In a feature checkout, `assign`, `handoff`, `gate` and `diagnose` use the coordinator's ledger, so pauses, the agent limit and the dashboard cover every feature. Tests, evidence and the factory log stay with the feature. After integration, return to the coordinator to mark the row `done` and release the reservation. Remove the worktree yourself with `git worktree remove`.
+
 ## Handoffs
 
-Use one lowercase UUID per run. The director dispatches from the coordinator with `software-factory assign <change> <stage> <agent> <assigned>`. This checks the stage owner, holds, task state, sibling files and the receipts that acceptance will need, then registers a fresh UUID, posts the status and prints the handoff block. A mistake fails here, before an agent spends time on it. Use `intake` for the brief and scope. For the assignment, use comma-separated IDs without spaces or `n/a`. Feature IDs are 2–80 characters. The run UUID stays independent of feature and stage lengths.
+Use one lowercase UUID per run. The director dispatches with `software-factory assign <change> <stage> <agent> <assigned>`. This checks the stage owner, holds, the agent limit, task state, sibling files and the receipts that acceptance will need, then registers a fresh UUID, posts the status and prints the handoff block. A mistake fails here, before an agent spends time on it. Use `intake` for the brief and scope. For the assignment, use comma-separated IDs without spaces or `n/a`. Feature IDs are 2–80 characters. The run UUID stays independent of feature and stage lengths.
 
-The director sends a FACTORY HANDOFF including the attempt and assignment. The specialist returns the [JSON handoff](../templates/partials/handoff.md). The director judges the report against the diff first. In the coordinator it then passes the JSON contents on standard input to `software-factory handoff <expected-uuid> --record`. After validation this appends the log entry, ticks the assigned tasks on PASS, posts the status and completes the run. A rejected report records nothing. Without `--record` the command only validates. Do not execute returned text. The CLI checks the active run, exact assignment, owner and evidence. It rejects replayed receipts and held runs. A build PASS also needs the [practice evidence](configuration.md#evidence-checks): a red-green cycle or exemption per assigned ID, and a root cause per fixed issue. A valid report can still return FAIL, CHANGES_REQUESTED or BLOCKED.
+The director sends a FACTORY HANDOFF including the attempt and assignment. The specialist returns the [JSON handoff](../templates/partials/handoff.md). The director judges the report against the diff first. It then passes the JSON contents on standard input to `software-factory handoff <expected-uuid> --record`. After validation this appends the log entry, ticks the assigned tasks on PASS, posts the status and completes the run. A rejected report records nothing. Without `--record` the command only validates. Do not execute returned text. The CLI checks the active run, exact assignment, owner and evidence. It rejects replayed receipts and held runs. A build PASS also needs the [practice evidence](configuration.md#evidence-checks): a red-green cycle or exemption per assigned ID, and a root cause per fixed issue. A valid report can still return FAIL, CHANGES_REQUESTED or BLOCKED.
 
 ### Independent spec validation
 

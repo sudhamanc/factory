@@ -68,7 +68,7 @@ function snapshot(root, config, change, evidence, logical) {
   return sha(content);
 }
 
-function finding(root, config, { change, role, thread }) {
+function finding(root, config, /** @type {Record<string, any>} */ { change, role, thread }) {
   if (typeof thread !== 'string' || !/^m-\d{4,16}$/.test(thread)) throw Error('Invalid lesson thread');
   const content = bytes(recordPath(root, config.paths.board, thread + '.json'), 256 * 1024);
   let m;
@@ -146,7 +146,7 @@ export function retractLesson(root, config, id, reason) {
   });
 }
 
-export function listLessons(root, config, { role, change, readOnly = false } = {}) {
+export function listLessons(root, config, /** @type {{ role?: string, change?: string, readOnly?: boolean }} */ { role, change, readOnly = false } = {}) {
   if (role !== undefined) checkRole(config, role);
   if (change !== undefined && !validChange(change)) throw Error('Invalid lesson change');
   const file = ledger(root, config);

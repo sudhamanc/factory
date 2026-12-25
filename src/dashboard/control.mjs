@@ -5,6 +5,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const valid = (value) => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,119}$/i.test(value);
 const fresh = (r) => Date.now() - r.time < 60000;
+// `gate watch` renews a run for at most 15 minutes. A run silent for longer
+// belongs to a lost session and must not hold an agent slot forever.
+const LEASE = 15 * 60000;
+export const working = (r) => r.state === 'running' && Date.now() - r.time < LEASE;
 function retryLimit(stage, loops) {
   let budget;
   if (stage === 'test') budget = loops?.test ?? 3;
@@ -104,12 +108,18 @@ export function gate(dir, loops) {
           !validAssignment(assigned)
         ) throw Error('invalid');
         if (r) throw Error('conflict');
+        const { files, limit } = fields;
+        if (files !== undefined && !(Array.isArray(files) && files.every((f) => typeof f === 'string'))) throw Error('invalid');
+        // Count inside the transaction: several feature directors share this ledger.
+        if (limit !== undefined && list('runs').filter(working).length >= limit)
+          throw Error(`Agent limit reached: ${limit} running (parallel.agents). Record a finished report, then assign again`);
         r = {
           run,
           change: fields.change,
           stage: fields.stage,
           agent: fields.agent,
           assigned,
+          ...(files?.length ? { files } : {}),
           state: 'running',
           revision: 1,
           attempt: 1,

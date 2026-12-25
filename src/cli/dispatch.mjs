@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { project } from '../config.mjs';
+import { coordinator } from '../coordinator.mjs';
 import { rows } from '../dashboard/plan.mjs';
 import { features, buildTasks, verifyFiles } from '../dispatch.mjs';
 import { standards } from '../standards.mjs';
@@ -142,6 +143,8 @@ export function main([name, ...args]) {
   }
   if ([options.claim, options.build, options.release, options.verify].filter(Boolean).length > 1) throw Error('Choose one dispatch operation');
   if (options.running && !options.build) throw Error('Use --running with --build');
-  const { root, config } = project();
+  // Plans and diffs belong to the current checkout. Reservations live in the coordinator.
+  const here = project(), { root, config } = options.build || options.verify ? here : coordinator();
+  if ((options.claim || options.release) && root !== here.root) throw Error('Reserve and release features in the coordinator checkout');
   console.log(JSON.stringify(dispatch(root, config, name, options), null, 2));
 }

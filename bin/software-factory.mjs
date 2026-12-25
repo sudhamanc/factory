@@ -21,7 +21,10 @@ Daily use
   dashboard [--port 4711]          Mission control for this project
   board <command> …                Collaboration board (post, reply, threads, show, ack, fix, verify, close, reopen)
   log --change <id> …              Append a factory log entry; \`log check\` audits logs
-  assign <change> <stage> <agent> [ids]  Check and register one dispatch and print its handoff block
+  feature start <change> [--path <dir>] [--no-open]
+                       Create a reserved feature's worktree and open its own director
+  assign <change> <stage> <agent> [ids] [--files <a,b>]
+                       Check and register one dispatch and print its handoff block
   handoff <run-uuid>               Validate one JSON report from stdin in the coordinator
     [--record [--decision <text>]]   and log it, tick its tasks, post its status and complete the run
   validation digest <change> <source.md>  Hash proposal, scenarios and independent source
@@ -146,6 +149,8 @@ Next steps
       return (await import('../src/cli/board.mjs')).main(args);
     case 'log':
       return (await import('../src/cli/log.mjs')).main(args);
+    case 'feature':
+      return (await import('../src/cli/feature.mjs')).main(args);
     case 'assign':
       return (await import('../src/cli/assign.mjs')).main(args);
     case 'handoff':
@@ -160,7 +165,8 @@ Next steps
       return (await import('../src/cli/gate.mjs')).main(args);
     case 'diagnose': {
       const { featureCheckout } = await import('../src/cli/handoff.mjs');
-      return (await import('../src/diagnose.mjs')).main(args, { project, featureCheckout });
+      const { coordinator } = await import('../src/coordinator.mjs');
+      return (await import('../src/diagnose.mjs')).main(args, { project: coordinator, featureCheckout });
     }
     case 'intake':
       return (await import('../src/intake.mjs')).main(args, { project });

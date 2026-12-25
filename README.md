@@ -18,7 +18,7 @@ flowchart TD
     slugs --> checks
     checks -->|No| fix["Owner finds the root cause<br/>and fixes the finding"]
     fix --> checks
-    checks -->|Yes| finish["Document and archive"]
+    checks -->|Yes| finish["Archive"]
     finish --> delivered(["Approved integration"])
     delivered -.-> learning["Verified fixes<br/>Lessons for human review"]
     learning -.-> dashboard
@@ -134,7 +134,7 @@ If `openspec/` already exists, Factory checks for the required skills without re
 ```mermaid
 flowchart TD
     accTitle: How the director coordinates one feature
-    accDescr: The director assigns roles. The analyst, architect, designer and planner prepare the work. Developers and DevOps implement it. Testing precedes two independent reviews. The director routes findings back to the owner.
+    accDescr: The director assigns roles. The analyst, architect, designer and planner prepare the work. Developers and DevOps implement it. The writer documents it before testing, and two independent reviews follow. The director routes findings back to the owner.
     director["factory<br/>Assign work and verify each handoff"] --> analyst["product-analyst<br/>Roadmap and acceptance scenarios"]
     analyst --> validator{"spec-validator<br/>Does the spec hold up?"}
     validator -->|Contradiction| analyst
@@ -145,9 +145,10 @@ flowchart TD
     planner --> backend["backend-developer<br/>APIs and domain logic"]
     planner --> frontend["frontend-developer<br/>UI and accessibility"]
     planner --> ops["devops-engineer<br/>Infrastructure and CI"]
-    backend --> test["test-engineer<br/>Verify scenarios and recovery"]
-    frontend --> test
-    ops --> test
+    backend --> writer["tech-writer<br/>Documentation and demo"]
+    frontend --> writer
+    ops --> writer
+    writer --> test["test-engineer<br/>Verify scenarios and recovery"]
     test -->|Pass| code["code-reviewer"]
     test -->|Pass| security["security-reviewer"]
     test -->|Fail| repair["Director routes fixes<br/>to the responsible owner"]
@@ -155,8 +156,7 @@ flowchart TD
     security --> verdict
     verdict -->|Rework| repair
     repair -->|Retest| test
-    verdict -->|Yes| writer["tech-writer<br/>Documentation and demo"]
-    writer --> archive(["factory<br/>Archive and coordinate integration"])
+    verdict -->|Yes| archive(["factory<br/>Archive and coordinate integration"])
     classDef lead fill:#4338CA,stroke:#312E81,color:#FFFFFF,stroke-width:2px
     classDef design fill:#E0E7FF,stroke:#6366F1,color:#1E1B4B
     classDef work fill:#CCFBF1,stroke:#0D9488,color:#134E4A
@@ -334,8 +334,8 @@ Inside OpenCode, use `/connect` if a provider is not configured. Select a provid
 The command selects the Factory director. The first run proceeds through these checkpoints.
 
 1. **Architecture.** The solution architect uses the `architecture-brief` skill to establish `docs/architecture/brief.md`. Review the assumptions and constraints.
-2. **Scope.** The analyst writes a roadmap under `docs/roadmap/` with feature IDs, acceptance criteria, dependencies and expected write paths. The director reserves independent work and schedules up to four concurrent agent calls by default.
-3. **Git approvals.** Review the proposed base and staged paths before authorizing a commit. A fresh repository needs its first commit before Git can create feature worktrees. Include the reviewed setup files, project-local skills, brief and roadmap. Exclude `.factory/state/`, secrets and unrelated edits. Approve each worktree only after checking its path and `change/<id>` branch.
+2. **Scope.** The analyst writes a roadmap under `docs/roadmap/` with feature IDs, acceptance criteria, dependencies and expected write paths. The director reserves independent work and runs up to eight agents at once by default.
+3. **Git approvals.** Review the proposed base and staged paths before authorizing a commit. A fresh repository needs its first commit before Git can create feature worktrees. Include the reviewed setup files, project-local skills, brief and roadmap. Exclude `.factory/state/`, secrets and unrelated edits. For several features, run `software-factory feature start <id>` in one terminal per feature. It creates the worktree and opens that feature's own director.
 4. **Independent validation.** The validator looks for a case that satisfies the proposal but fails the intended outcome. Insufficient evidence pauses that feature. Other independent features can proceed.
 5. **Plan review.** `--checkpoint plan` pauses before implementation. Planning files and Git approval requests can appear earlier. Review each feature's proposal, design, task owners, file scopes and checks in `openspec/changes/<id>/` before approving the build.
 
@@ -356,7 +356,7 @@ The digest command only reads inputs. The independent validator's accepted hando
 
 ### Feature permissions and review evidence
 
-The director runs `software-factory sync --change <id>` in the assigned feature checkout and loads the generated permissions in a fresh OpenCode session. Each reviewer can edit its own report for that change. Shared board threads carry the recipient run ID so two sessions of the same role can work independently.
+`software-factory feature start <id>` renders the feature's permissions in its own checkout and opens a fresh OpenCode session there. Each reviewer can edit its own report for that change. Shared board threads carry the recipient run ID so two sessions of the same role can work independently.
 
 The test engineer checks the assigned validation receipt (`validationRun`) before preparing tests and after running them. If the spec is revalidated during testing, the director must start a fresh test run. Both reviewers reference that test receipt (`testRun`) and the same implementation digest. Run `software-factory evidence check <id>` in the feature checkout to verify the recorded results against the current files. A source change requires fresh tests and both reviews. If the checkout or its ignored evidence ledger is lost, repeat verification.
 
@@ -416,7 +416,7 @@ flowchart TD
     class a,b,ai,bi work
 ```
 
-OpenCode launches the specialists. The CLI coordinates reservations and validates assignments. Overlapping files or capabilities can delay a feature even when agents are available. GitHub pushes, PR creation and merges require separate approval.
+Each worktree has [its own director session](docs/how-it-works.md#feature-sessions), started with `software-factory feature start <id>`. OpenCode launches the specialists. The CLI coordinates reservations and validates assignments. Overlapping files or capabilities can delay a feature even when agents are available. GitHub pushes, PR creation and merges require separate approval.
 
 ### GitHub integration
 
@@ -427,7 +427,7 @@ flowchart TD
     accTitle: GitHub integration for one feature
     accDescr: One branch and worktree carry each feature. The director checks the committed diff and verifies integration before releasing the reservation.
     base["Approved base commit"] --> branch["One branch and worktree<br/>change/add-word-count"]
-    branch --> archive["Pass checks, document and archive"]
+    branch --> archive["Document, pass checks and archive"]
     archive --> commit["Review files and approve commit"]
     commit --> verify{"Clean checkout,<br/>current base and allowed files?"}
     verify -->|No| fix["Reconcile with the owner<br/>and retest"]
@@ -517,6 +517,7 @@ printf '%s\n' '{"reason":"The original conclusion was reversed"}' | software-fac
 | Inspect active changes and blockers | OpenCode | `/factory-status` |
 | Preview dependencies, reservations and waiting reasons | Terminal | `software-factory dispatch text-tools` |
 | Continue interrupted work | OpenCode | `/factory-resume text-tools` |
+| Start or reopen one reserved feature | Terminal | `software-factory feature start add-slugs` |
 | Find out why a change looped, stalled or took long | OpenCode | `/factory-diagnose add-slugs The test stage failed three times` |
 
 Replace `text-tools` with the actual roadmap filename without `.md`. Resume also accepts a change ID. Reservations survive interruptions. Resume the existing work before starting another run for the same requirement.

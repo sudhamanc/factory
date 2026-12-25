@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+Fewer repeated stages, guarded fix rounds and one director per feature.
+
+- Docs are written before testing. Writing them after the reviews made the approvals stale, so every documented feature was tested and reviewed twice.
+- `assign` accepts ticked `test` and `docs` tasks again, so a re-test after a fix no longer fails with `Already completed`.
+- Fix assignments need `--files <a,b>`. `assign` refuses an issue or file that another agent holds, and `handoff` rejects a PASS that changed any other file.
+- `feature start <change>` creates a reserved feature's worktree and opens its own director. Its `assign`, `handoff`, `gate` and `diagnose` calls share the coordinator's ledger.
+- `assign` enforces `parallel.agents` across all features and returns the free slots.
+- `log check` compares instants, so a commit with a local time offset no longer hides a stale log.
+- `@opencode/plugin` 2.6.7, a clean type check, and a type check step in CI.
+- Langfuse tracing records background subagents again. OpenCode returns from the dispatch before the subagent starts and reports the end as `session.execution.succeeded`, so no subagent was traced. Resumed sessions get their own observation.
+- Upgrade: run `software-factory sync` and start a fresh OpenCode session.
+
 Faster handoffs and more parallel work, with every existing check kept.
 
 - `assign` and `handoff --record` replace eleven separate director steps per build task with two. `assign` also rejects a wrong owner, stale receipt, held change or second writer before the agent runs.

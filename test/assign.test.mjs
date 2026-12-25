@@ -9,7 +9,8 @@ import { loadConfig } from '../src/config.mjs';
 import { gate } from '../src/dashboard/control.mjs';
 import { assign, recordHandoff } from '../src/cli/assign.mjs';
 import { postStatus } from '../src/cli/board.mjs';
-import { validationInputs } from '../src/spec-validation.mjs';
+import { implementationDigest, requireEvidence } from '../src/evidence.mjs';
+import { requireValidation, validationInputs } from '../src/spec-validation.mjs';
 
 const change = 'add-slugs';
 const base = `openspec/changes/${change}/`;
@@ -37,7 +38,7 @@ async function setup(t) {
   init(root, { name: 'Text Tools' });
   write(root, 'src/slug.js', 'export const slug = 1;');
   write(root, source, 'Editors need distinct article URLs. Blank titles are rejected.');
-  write(root, 'docs/roadmap/launch.md', `| 1 | ${change} | Slugs | slugs | - | Format | in-progress | src |`);
+  write(root, 'docs/roadmap/launch.md', `| 1 | ${change} | Slugs | slugs | - | Format | in-progress | src, tests, docs/demo |`);
   git('add', '.');
   git('commit', '-qm', 'base');
   git('worktree', 'add', '-q', '-b', 'change/' + change, feature);
@@ -48,6 +49,10 @@ async function setup(t) {
     '- [ ] 1.1 [backend-developer] [files: src/slug.js] Slug — verify: unit',
     '- [ ] 1.2 [backend-developer] [files: src/case.js] Case — verify: unit',
     '- [ ] 1.3 [backend-developer] [files: src/slug.js] More — verify: unit',
+    '## 2. Tests',
+    '- [ ] 2.1 [test-engineer] [files: tests/slug.test.js] Scenarios — verify: suite',
+    '## 3. Docs',
+    '- [ ] 3.1 [tech-writer] [files: docs/demo/add-slugs.md] Demo — verify: follow it',
   ].join('\n'));
   const config = loadConfig(root);
   const report = (run, fields) => ({
@@ -55,7 +60,7 @@ async function setup(t) {
     summary: 'Built the slug', changed: [], artifacts: [], checks: [{ name: 'unit', result: 'PASS' }],
     issues: [], questions: [], threads: [], next: 'factory', tdd: [{ id: '1.1', exempt: 'Fixture' }], ...fields,
   });
-  const dispatch = (stage, agent, assigned) => assign(root, config, { change, stage, agent, assigned });
+  const dispatch = (stage, agent, assigned, files) => assign(root, config, { change, stage, agent, assigned, files });
   const record = (data, options) => recordHandoff(root, config, data.run, data, options);
   const lookup = (run) => {
     const g = gate(join(root, config.paths.state), config.loops);
@@ -176,4 +181,93 @@ test('intake stages have a run and board status but no change log', async (t) =>
   assert.equal(checkout, root);
   const data = report(run, { change: 'intake', stage: 'scope', agent: 'product-analyst', assigned: 'n/a', tdd: undefined });
   assert.equal((await recordHandoff(root, config, run, data)).logged, false);
+});
+
+test('docs before testing keeps one test and one pair of reviews valid, and a fix can be re-tested', async (t) => {
+  const { feature, config, write, report, dispatch, record, validate, text } = await setup(t);
+  await validate();
+  const own = (name) => `${base}factory/${name}`;
+  const build = async (id) => {
+    const { run } = await dispatch('build', 'backend-developer', id);
+    await record(report(run, { assigned: id, tdd: [{ id, exempt: 'Fixture' }] }));
+  };
+  const docs = async (body) => {
+    const { run } = await dispatch('docs', 'tech-writer', '3.1');
+    write(feature, 'docs/demo/add-slugs.md', body);
+    await record(report(run, { stage: 'docs', agent: 'tech-writer', assigned: '3.1', tdd: undefined, changed: ['docs/demo/add-slugs.md'] }));
+  };
+  const verify = async () => {
+    const { run } = await dispatch('test', 'test-engineer', '2.1');
+    write(feature, 'tests/slug.test.js', 'test');
+    write(feature, own('test-report.md'), 'PASS ' + run);
+    const receipt = await record(report(run, {
+      stage: 'test', agent: 'test-engineer', assigned: '2.1', tdd: undefined, changed: ['tests/slug.test.js'],
+      artifacts: [own('test-report.md')], digest: implementationDigest(feature, config), validationRun: requireValidation(feature, config, change).key,
+    }));
+    for (const [stage, agent] of [['review-code', 'code-reviewer'], ['review-security', 'security-reviewer']]) {
+      const review = await dispatch(stage, agent, 'n/a');
+      write(feature, own(stage + '.md'), 'PASS');
+      await record(report(review.run, { stage, agent, assigned: 'n/a', tdd: undefined, artifacts: [own(stage + '.md')], digest: receipt.digest, testRun: receipt.key }));
+    }
+  };
+  for (const id of ['1.1', '1.2', '1.3']) await build(id);
+  await docs('Demo');
+  await verify();
+  assert.equal(requireEvidence(feature, config, change).change, change);
+
+  const { run } = await dispatch('build', 'backend-developer', 'R1', 'src/slug.js');
+  write(feature, 'src/slug.js', 'export const slug = 2;');
+  await record(report(run, { assigned: 'R1', changed: ['src/slug.js'], tdd: [{ id: 'R1', exempt: 'Fixture' }], rootCause: [{ id: 'R1', cause: 'Wrong constant', file: 'src/slug.js' }] }));
+  assert.throws(() => requireEvidence(feature, config, change), /stale test/);
+  await docs('Demo, corrected');
+  await verify();
+  assert.equal(requireEvidence(feature, config, change).change, change);
+  assert.doesNotMatch(text('tasks.md'), /- \[ \]/);
+});
+
+test('a fix declares its files, and no second agent can take them', async (t) => {
+  const { root, config, report, dispatch, record, validate, lookup } = await setup(t);
+  await validate();
+  const fix = (ids, files, agent = 'backend-developer') => dispatch('build', agent, ids, files);
+  await assert.rejects(fix('R1'), /Declare the files/);
+  await assert.rejects(fix('1.1', 'src/slug.js'), /only for issue IDs/);
+  await assert.rejects(dispatch('hld', 'solution-architect', 'R1', 'src/slug.js'), /only for issue IDs/);
+  await assert.rejects(fix('R1', 'infra/prod.tf'), /Outside backend-developer scope/);
+  await assert.rejects(fix('R1', 'lib/other.js'), /Outside feature scope/);
+  await assert.rejects(fix('R1', '../src/slug.js'), /literal/);
+  await assert.rejects(fix('R1', 'openspec/changes/add-slugs/tasks.md'), /Reserved record/);
+
+  const first = await fix('R1', 'src/slug.js,src/slug.test.js');
+  assert.deepEqual(lookup(first.run).files, ['src/slug.js', 'src/slug.test.js']);
+  assert.match(first.handoff, /\nfiles: src\/slug\.js, src\/slug\.test\.js\n/);
+  await assert.rejects(fix('R1', 'src/other.js'), /R1 in run .* already holds/);
+  await assert.rejects(fix('R2', 'src/slug.js'), /already holds/);
+  await assert.rejects(dispatch('build', 'backend-developer', '1.1'), /already holds/);
+  assert.match((await fix('R3', 'src/other.js')).handoff, /\nsiblings: R1 src\/slug\.js src\/slug\.test\.js\n/);
+
+  const evidence = { assigned: 'R1', tdd: [{ id: 'R1', exempt: 'Fixture' }], rootCause: [{ id: 'R1', cause: 'Wrong constant', file: 'src/slug.js' }] };
+  await assert.rejects(record(report(first.run, { ...evidence, changed: ['src/case.js'] })), /Undeclared changes/);
+  await record(report(first.run, { ...evidence, changed: ['src/slug.js'] }));
+
+  // A run registered by hand names no files, so nothing may run beside it.
+  const g = gate(join(root, config.paths.state), config.loops);
+  t.after(() => g.close());
+  g.signal('38a2c54e-b2a6-436f-bcdf-4116756d4e17', 'start', { change, stage: 'build', agent: 'backend-developer', assigned: 'R9' });
+  await assert.rejects(fix('R4', 'src/new.js'), /R9 in run .* already holds/);
+});
+
+test('the agent limit covers every feature and frees the slots of lost sessions', async (t) => {
+  const { root, config } = await setup(t);
+  config.parallel.agents = 2;
+  const scope = () => assign(root, config, { change: 'intake', stage: 'scope', agent: 'product-analyst' });
+  assert.equal((await scope()).free, 1);
+  const second = await scope();
+  assert.equal(second.free, 0);
+  await assert.rejects(scope(), /Agent limit reached: 2 running/);
+  const g = gate(join(root, config.paths.state), config.loops);
+  t.after(() => g.close());
+  g.signal(second.run, 'complete');
+  await scope();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 16 * 60000 });
+  assert.equal((await scope()).free, 1);
 });

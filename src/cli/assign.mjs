@@ -3,12 +3,13 @@
 // replaces those after a report. Each step keeps its own check.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { project } from '../config.mjs';
-import { checkpoint, gate } from '../dashboard/control.mjs';
+import { coordinator } from '../coordinator.mjs';
+import { checkpoint, gate, working } from '../dashboard/control.mjs';
+import { fixTargets } from '../dispatch.mjs';
 import { requireTest } from '../evidence.mjs';
 import { requireValidation } from '../spec-validation.mjs';
 import { addressedTo, loadMessages, postStatus, threadRows } from './board.mjs';
-import { acceptHandoff, assignedTasks, checkStage, featureCheckout, validateHandoff } from './handoff.mjs';
+import { acceptHandoff, assignedTasks, checkStage, featureCheckout, featureWrites, issueIds, validateHandoff } from './handoff.mjs';
 import { checkEntry, recordEntry } from './log.mjs';
 import { recordPath, withLogLock } from './records.mjs';
 
@@ -29,21 +30,35 @@ function checkHolds(runs, receipts) {
   }
 }
 
+// These stages write project files. Every ID they are assigned needs a file list.
+const WRITERS = ['build', 'test', 'docs'];
+
+// Work as {id, targets}: planned tasks, plus the fixed issues with the files
+// declared for them.
+function work(checkout, config, run) {
+  const issues = issueIds(run.assigned);
+  return [
+    ...assignedTasks(checkout, config, run),
+    ...issues.map((id) => ({ id, targets: run.files ?? null })),
+  ];
+}
+
 // Rolling dispatch starts writers while others still work in the checkout.
-// Refuse a second writer for a task or file that a registered run holds.
-function siblings(checkout, config, runs, tasks) {
+// Refuse a second writer for a task, issue or file that a registered run holds.
+function siblings(checkout, config, runs, own) {
   const held = [];
-  for (const r of runs.filter((r) => r.state === 'running' && r.stage === 'build')) {
-    for (const task of assignedTasks(checkout, config, r)) {
-      if (tasks.some((t) => t.id === task.id || t.targets.some((a) => task.targets.some((b) => collide(a, b)))))
-        throw Error(`Task ${task.id} in run ${r.run} already holds this work. Reconcile that run first`);
-      held.push(`${task.id} ${task.targets.join(' ')}`);
+  for (const r of runs.filter((r) => r.state === 'running' && WRITERS.includes(r.stage))) {
+    for (const item of work(checkout, config, r)) {
+      // A run registered without files could touch anything, so it is exclusive.
+      if (own.some((o) => o.id === item.id || !item.targets || o.targets.some((a) => item.targets.some((b) => collide(a, b)))))
+        throw Error(`${item.id} in run ${r.run} already holds this work. Reconcile that run first`);
+      held.push(`${item.id} ${(item.targets || ['unknown files']).join(' ')}`);
     }
   }
   return held;
 }
 
-export async function assign(root, config, { change, stage, agent, assigned = 'n/a' }) {
+export async function assign(root, config, { change, stage, agent, assigned = 'n/a', files = undefined }) {
   checkStage(config, { change, stage, agent });
   if (stage === 'build' && assigned === 'n/a') throw Error('Build requires assigned tasks or issues');
   const checkout = featureCheckout(root, change);
@@ -55,24 +70,37 @@ export async function assign(root, config, { change, stage, agent, assigned = 'n
     if (stage.startsWith('review-')) Object.assign(parents, requireTest(checkout, config, change));
   }
   const tasks = assignedTasks(checkout, config, { change, stage, agent, assigned });
-  const done = tasks.filter((t) => t.done);
+  // Tests and docs run again after a fix, so their ticked tasks stay assignable.
+  // Completed build work changes only through an issue ID.
+  const done = ['test', 'docs'].includes(stage) ? [] : tasks.filter((t) => t.done);
   if (done.length) throw Error('Already completed: ' + done.map((t) => t.id).join(', '));
+
+  const fixes = WRITERS.includes(stage) && issueIds(assigned).length > 0;
+  if (fixes && !files) throw Error('Declare the files each fix may change with --files <a,b>, including its tests');
+  if (files && !fixes) throw Error('Use --files only for issue IDs in build, test or docs. Tasks take their files from the plan');
+  const declared = fixes
+    ? fixTargets(files, config, featureWrites(checkout, config, change), {
+      stage, agent, assigned, change, checkPath: (path) => recordPath(checkout, path),
+    })
+    : [];
 
   const ledger = openGate(root, config);
   try {
     const { runs, receipts } = ledger.snapshot();
     const own = runs.filter((r) => r.change === change);
     checkHolds(own, receipts);
-    const held = stage === 'build' ? siblings(checkout, config, own, tasks) : [];
+    const held = WRITERS.includes(stage) ? siblings(checkout, config, own, work(checkout, config, { change, stage, agent, assigned, files: declared })) : [];
     const messages = await loadMessages(recordPath(checkout, config.paths.board));
     const threads = threadRows(messages, { open: true, to: agent, change })
       .filter((m) => !m.run)
       .map(({ id, kind, severity, subject }) => ({ id, kind, severity, subject }));
     const run = randomUUID();
-    ledger.signal(run, 'start', { change, stage, agent, assigned });
+    const limit = config.parallel.agents;
+    ledger.signal(run, 'start', { change, stage, agent, assigned, files: declared, limit });
     const status = await postStatus(checkout, config, {
       change, run, stage, subject: `${change}: dispatched ${stage} to ${agent}`, body: `Assigned: ${assigned}`,
     });
+    const targets = [...new Set([...tasks.flatMap((t) => t.targets), ...declared])];
     const handoff = [
       'FACTORY HANDOFF',
       `change: ${change}`,
@@ -81,13 +109,14 @@ export async function assign(root, config, { change, stage, agent, assigned = 'n
       `assigned: ${assigned}`,
       `stage: ${stage}`,
       `role: ${agent}`,
-      ...(tasks.length ? [`files: ${[...new Set(tasks.flatMap((t) => t.targets))].join(', ')}`] : []),
+      ...(targets.length ? [`files: ${targets.join(', ')}`] : []),
       ...(held.length ? [`siblings: ${held.join('; ')}`] : []),
       ...Object.entries(parents).map(([key, value]) => `${key}: ${value}`),
       `board: ${threads.map((t) => t.id).join(', ') || 'none'}`,
       `workspace: ${checkout}`,
     ].join('\n');
-    return { run, checkout, status: status.id, threads, handoff };
+    const free = Math.max(0, limit - ledger.snapshot().runs.filter(working).length);
+    return { run, checkout, status: status.id, threads, free, handoff };
   } finally {
     ledger.close();
   }
@@ -162,8 +191,12 @@ export async function recordHandoff(root, config, run, data, { decision = undefi
   }
 }
 
-export async function main([change, stage, agent, assigned, ...extra]) {
-  if (!agent || extra.length) throw Error('Usage: assign <change|intake> <stage> <agent> [assigned IDs]');
-  const { root, config } = project();
-  console.log(JSON.stringify(await assign(root, config, { change, stage, agent, assigned }), null, 2));
+export async function main(args) {
+  const at = args.indexOf('--files');
+  const files = at < 0 ? undefined : args[at + 1];
+  const [change, stage, agent, assigned, ...extra] = at < 0 ? args : args.toSpliced(at, 2);
+  if (!agent || extra.length || (at >= 0 && !files))
+    throw Error('Usage: assign <change|intake> <stage> <agent> [assigned IDs] [--files <a,b>]');
+  const { root, config } = coordinator();
+  console.log(JSON.stringify(await assign(root, config, { change, stage, agent, assigned, files }), null, 2));
 }

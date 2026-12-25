@@ -130,7 +130,7 @@ These checks make the claims explicit and auditable. They cannot prove that a te
 | Setting | Effect |
 |---|---|
 | `parallel.features` | Default limit for `dispatch --claim`. A feature whose roadmap status is `blocked`, `review` or `integrating` keeps its files reserved but uses no slot. |
-| `parallel.agents` | How many specialist sessions the director keeps active across all features, and the default limit for `dispatch --build`. |
+| `parallel.agents` | How many agents may run at once across all features, and the default limit for `dispatch --build`. `assign` refuses the next one until a report is recorded. A run without a heartbeat for 15 minutes no longer counts. |
 
 Both accept 1–16. More sessions reach model rate limits sooner and run more test suites at once on your machine. Lower `agents` if you see either. Run `software-factory sync` after a change.
 

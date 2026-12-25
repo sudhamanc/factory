@@ -1,8 +1,8 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { validRun } from '../identity.mjs';
 import { project, roleIds } from '../config.mjs';
+import { coordinator, worktrees } from '../coordinator.mjs';
 import { gate } from '../dashboard/control.mjs';
 import { validateTasks } from '../dispatch.mjs';
 import { checkChange, implementationDigest, recordResult, reports, requireEvidence } from '../evidence.mjs';
@@ -62,13 +62,14 @@ export function checkPracticeEvidence(data, config) {
 export function checkStage(config, { change, stage, agent }) {
   checkChange(change);
   if ((change === 'intake') !== ['brief', 'scope', 'intake'].includes(stage)) throw Error('Wrong intake stage');
-  const stageOwners = new Map([
+  /** @type {Map<string, string | false>} */
+  const stageOwners = new Map(/** @type {[string, string | false][]} */ ([
     ['brief', 'solution-architect'], ['scope', 'product-analyst'], ['intake', 'product-analyst'], ['requirements', 'product-analyst'],
     ['validate-spec', 'spec-validator'], ['hld', 'solution-architect'], ['lld', 'technical-designer'], ['plan', 'delivery-planner'],
     ['threat-model', config.stages.threatModel && 'security-reviewer'],
     ['docs', config.stages.docs && 'tech-writer'], ['deploy', config.stages.deploy && 'devops-engineer'],
     ...Array.from(reports, ([name, [owner]]) => [name, owner]),
-  ]);
+  ]));
   if (stage === 'build'
     ? agent !== 'devops-engineer' && !Object.hasOwn(config.developers, agent)
     : stageOwners.get(stage) !== agent) throw Error('Wrong evidence owner or disabled stage');
@@ -111,23 +112,26 @@ export function validateHandoff(run, data, config) {
 // The one worktree on branch change/<id>, or the root without Git.
 export function featureCheckout(root, change) {
   if (change === 'intake' || !existsSync(join(root, '.git'))) return root;
-  const trees = execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], {
-    cwd: root, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const matches = trees.split('\0\0').map((row) => row.split('\0'))
-    .filter((fields) => fields.includes('branch refs/heads/change/' + change));
-  if (matches.length !== 1 || !matches[0][0].startsWith('worktree ')) throw Error('Expected one feature checkout');
-  return matches[0][0].slice(9);
+  const matches = worktrees(root).filter((tree) => tree.branch === 'change/' + change);
+  if (matches.length !== 1) throw Error('Expected one feature checkout');
+  return matches[0].path;
 }
+
+/** The write scope the roadmap reserves for one feature. */
+export function featureWrites(root, config, change) {
+  const features = roadmaps(root, config.paths).flatMap((t) => t.changes).filter((f) => f.id === change);
+  if (features.length !== 1) throw Error('Expected one feature in the roadmap');
+  return features[0].writes;
+}
+
+export const issueIds = (assigned) => (assigned === 'n/a' ? [] : assigned.split(',').filter((id) => !isTask(id)));
 
 /** The plan entries for the assigned task IDs. Issue IDs have no plan entry. */
 export function assignedTasks(root, config, { change, stage, agent, assigned }) {
   const ids = assigned.split(',').filter(isTask);
   if (!ids.length) return [];
   const file = recordPath(root, config.paths.changes, change, 'tasks.md');
-  const features = roadmaps(root, config.paths).flatMap((t) => t.changes).filter((f) => f.id === change);
-  if (features.length !== 1) throw Error('Expected one feature in the roadmap');
-  const tasks = validateTasks(readFileSync(file, 'utf8'), config, features[0].writes, {
+  const tasks = validateTasks(readFileSync(file, 'utf8'), config, featureWrites(root, config, change), {
     change,
     checkPath: (path) => recordPath(root, path),
   }).flatMap((group) => group.tasks);
@@ -138,15 +142,15 @@ export function assignedTasks(root, config, { change, stage, agent, assigned }) 
   });
 }
 
-function checkTargets(root, config, data) {
+function checkTargets(root, config, data, files = []) {
   for (const file of [...data.changed, ...data.artifacts]) recordPath(root, file);
   for (const { file } of data.rootCause || [])
     if (!lstatSync(recordPath(root, file), { throwIfNoEntry: false })?.isFile()) throw Error('Root cause file not found');
   const records = config.paths.changes + '/';
-  const allowedReports = new Map([
+  const allowedReports = new Map(/** @type {[string, string][]} */ ([
     ['threat-model', 'threat-model.md'], ['deploy', 'deploy-report.md'],
     ...Array.from(reports, ([stage, [, file]]) => [stage, file]),
-  ]);
+  ]));
   const own = allowedReports.get(data.stage);
   const reportPath = own && posix.join(records, data.change, 'factory', own);
   for (const file of data.changed) {
@@ -171,8 +175,8 @@ function checkTargets(root, config, data) {
   }
   if (!['build', 'test', 'docs', 'deploy'].includes(data.stage)) return;
   const tasks = assignedTasks(root, config, data);
-  if (!tasks.length) return;
-  const allowed = new Set(tasks.flatMap((task) => task.targets));
+  if (!tasks.length && !files.length) return;
+  const allowed = new Set([...tasks.flatMap((task) => task.targets), ...files]);
   if (reportPath) allowed.add(reportPath);
   if (data.changed.some((f) => !allowed.has(f))) throw Error('Undeclared changes in handoff');
 }
@@ -184,9 +188,10 @@ export function acceptHandoff(root, config, expected, data) {
   recordPath(root, config.paths.state, 'controls.sqlite');
   const ledger = gate(dir, config.loops);
   try {
-    const result = validateHandoff(ledger.lookup(expected), data, config);
+    const run = ledger.lookup(expected);
+    const result = validateHandoff(run, data, config);
     const target = featureCheckout(root, result.change);
-    checkTargets(target, config, result);
+    checkTargets(target, config, result, run.files);
     if (result.stage === 'validate-spec') return recordValidation(target, config, result);
     return recordResult(target, config, result);
   } finally {
@@ -213,7 +218,7 @@ export async function main([run, ...args]) {
   } catch {
     throw Error('Expected one JSON handoff');
   }
-  const { root, config } = project();
+  const { root, config } = coordinator();
   if (!record) return console.log(JSON.stringify(acceptHandoff(root, config, run, data)));
   const { recordHandoff } = await import('./assign.mjs');
   const result = await recordHandoff(root, config, run, data, { decision });

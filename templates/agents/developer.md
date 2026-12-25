@@ -43,7 +43,7 @@ If a task needs a file outside this scope, do not work around it: return `CHANGE
 
 ## Fix assignments
 
-When the handoff assigns issue IDs instead of task IDs, you are fixing findings from a test report, review or board thread.
+When the handoff assigns issue IDs instead of task IDs, you are fixing findings from a test report, review or board thread. Change only the paths on its `files:` line. If the cause is in another file, stop and return `CHANGES_REQUESTED` naming that file, so the director can reserve it.
 
 1. Read every forwarded finding and thread first.{{#if practice.review}} Follow `factory-receiving-review`: verify each finding against the specs and code, answer it in its thread, and push back with evidence when it is wrong.{{/if}}
 2. Reproduce each defect and find its root cause before changing code.{{#if practice.debugging}} Follow `factory-systematic-debugging`.{{/if}} Write a failing test that reproduces it, then fix the cause.
