@@ -10,6 +10,7 @@ import { rows } from '../dashboard/plan.mjs';
 import { validChange } from '../identity.mjs';
 import { standards } from '../standards.mjs';
 import { reservations } from './dispatch.mjs';
+import { parkedChanges } from './park.mjs';
 import { recordPath } from './records.mjs';
 import { sync } from './setup.mjs';
 
@@ -18,7 +19,7 @@ const git = (root, ...args) =>
   execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
 
 // The worktree starts from HEAD, so anything the feature session needs must be committed.
-function checkBase(root, config, claim) {
+export function checkBase(root, config, claim) {
   const { docs, roadmaps } = config.paths;
   const needed = [CONFIG_FILE, '.factory/.gitignore', '.factory/roles', '.opencode/agents', '.opencode/commands', '.opencode/skills',
     'AGENTS.md', 'README.md', posix.join(docs, 'architecture/brief.md')];
@@ -41,6 +42,8 @@ export function prepareFeature(root, config, change, /** @type {{ path?: string 
   if (readLink(root, config)) throw Error('Run `feature start` in the coordinator checkout');
   const claim = reservations(root, config.paths).find((c) => c.id === change);
   if (!claim) throw Error(`${change} is not reserved. Run \`dispatch <roadmap> --claim\` first`);
+
+  if (parkedChanges(root, config.paths).has(change)) throw Error(`${change} is parked. Run \`park --resume ${change}\` first`);
 
   const branch = 'change/' + change;
   const trees = worktrees(root);
@@ -75,8 +78,8 @@ const PROMPT = (change) =>
   `You are the director of the feature session for ${change}. Follow "Feature session" in your instructions. ` +
   'Start at the first stage whose gate is not met, or at Stage 2 for a new feature.';
 
-/** Open the feature's director, reusing its session so one feature never gets two. */
-export function openFeature(root, { change, checkout, session }, run = spawnSync) {
+/** Start the feature's director without a terminal, reusing its session so one feature never gets two. */
+export function startDirector(root, { change, checkout, session }, run = spawnSync) {
   const config = loadConfig(checkout);
   const call = (...args) => run('opencode', args, { cwd: checkout, encoding: 'utf8', timeout: 60000 });
   const known = session && call('api', 'get', '/api/session/' + session).status === 0;
@@ -97,9 +100,16 @@ export function openFeature(root, { change, checkout, session }, run = spawnSync
       throw Error(`OpenCode could not start a session. The worktree is ready at ${checkout}. Check \`opencode --version\` (2.x) and run this again`);
     writeLink(checkout, config, { root, session });
   }
+  return { session, resumed: Boolean(known) };
+}
+
+/** Start the director if needed and show it in this terminal. */
+export function openFeature(root, feature, run = spawnSync) {
+  const { checkout } = feature;
+  const { session, resumed } = startDirector(root, feature, run);
   const { status, error } = run('opencode', [checkout, '--session', session], { cwd: checkout, stdio: 'inherit' });
   if (error) throw error;
-  return { session, resumed: Boolean(known), status };
+  return { session, resumed, status };
 }
 
 export function main([op, change, ...args]) {

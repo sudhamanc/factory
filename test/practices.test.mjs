@@ -203,7 +203,8 @@ test('prompts carry review focus, fix rounds and evidence rules that follow conf
   assert.match(factory, /#### Fix rounds[\s\S]*\*\*fresh\*\* session/);
   assert.match(factory, /Read each exemption and root cause yourself/);
   for (const [name, text] of files)
-    if (name.startsWith('agents/')) assert.ok(Buffer.byteLength(text) < 32768, name + ' exceeds the prompt budget');
+    // Frontmatter holds permission rules, which never reach the model.
+    if (name.startsWith('agents/')) assert.ok(Buffer.byteLength(text.slice(text.indexOf('\n---\n') + 5)) < 28672, name + ' exceeds the prompt budget');
 
   const relaxed = render(
     import.meta.dirname,

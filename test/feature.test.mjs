@@ -7,6 +7,10 @@ import { dirname, join } from 'node:path';
 import { init } from '../src/cli/setup.mjs';
 import { dispatch } from '../src/cli/dispatch.mjs';
 import { openFeature, prepareFeature } from '../src/cli/feature.mjs';
+import { launch } from '../src/cli/launch.mjs';
+import { park, parkedList, resume } from '../src/cli/park.mjs';
+import { classify, observe, plan, supervise } from '../src/cli/supervise.mjs';
+import { gate } from '../src/dashboard/control.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { coordinator, readLink, writeLink } from '../src/coordinator.mjs';
 
@@ -110,6 +114,105 @@ test('opening a feature creates one director session and later reopens it', (t) 
   assert.equal(openFeature(root, again, opencode(true)).resumed, true);
   assert.deepEqual(calls.at(-1), [first.checkout, '--session', 'ses_abc']);
   assert.throws(() => openFeature(root, { ...again, session: null }, () => ({ status: 1, stdout: '' })), /could not start a session/);
+});
+
+const server = () => {
+  let next = 0;
+  return (bin, args) => (args[1] === 'get' ? { status: 1 } : { status: 0, stdout: `{"data":{"id":"ses_${++next}"}}` });
+};
+
+test('launch starts every ready feature once, and only from a committed, valid roadmap', (t) => {
+  const { root, write, commit, config } = setup(t);
+  const run = server();
+  const go = () => launch(root, config, 'launch', { run, print() {} });
+  assert.throws(go, /Commit these files/);
+  assert.equal(dispatch(root, config, 'launch').current.length, 0, 'nothing is reserved when setup is uncommitted');
+  commit();
+  mkdirSync(join(root, 'openspec/changes/old-thing'));
+  assert.throws(go, /old-thing: Active change in no roadmap/);
+  park(root, config, 'old-thing', 'later');
+  assert.deepEqual(go().started, [change, 'add-words']);
+  assert.deepEqual(go().started, [change, 'add-words']);
+  write('docs/roadmap/launch.md', readFileSync(join(root, 'docs/roadmap/launch.md'), 'utf8').replace('| lib |', '| - |'));
+  assert.throws(go, /add-words: No Writes/);
+});
+
+test('parking needs idle agents, and resuming refuses files that are now in use', (t) => {
+  const { root, commit, config } = setup(t);
+  commit();
+  assert.throws(() => park(root, config, change), /neither active nor reserved/);
+  dispatch(root, config, 'launch', { claim: true, limit: 1 });
+  const ledger = gate(join(root, config.paths.state), config.loops);
+  ledger.signal(run, 'start', { change, stage: 'hld', agent: 'solution-architect' });
+  assert.throws(() => park(root, config, change), /still working/);
+  ledger.signal(run, 'complete');
+  ledger.close();
+  park(root, config, change, 'waiting for a decision');
+  assert.equal(parkedList(root, config.paths)[0].reason, 'waiting for a decision');
+  assert.throws(() => prepareFeature(root, config, change), /is parked/);
+  assert.deepEqual(resume(root, config, change), { resumed: change });
+  assert.throws(() => resume(root, config, change), /not parked/);
+  park(root, config, change);
+  mkdirSync(join(root, 'openspec/changes/other-work'));
+  assert.throws(() => resume(root, config, change), /same files as other-work/);
+  assert.equal(parkedList(root, config.paths).length, 1);
+});
+
+test('the supervisor reports what each director waits for and resumes only idle ones', async (t) => {
+  const { root, git, commit, config } = setup(t);
+  commit();
+  launch(root, config, 'launch', { run: server(), print() {} });
+  const ledger = gate(join(root, config.paths.state), config.loops);
+  t.after(() => ledger.close());
+  ledger.signal(run, 'start', { change, stage: 'hld', agent: 'solution-architect' });
+  const beat = ledger.lookup(run).time;
+  const prompts = [];
+  let active = { ses_1: {}, ses_child: {} }, asks = [];
+  const api = async (method, path, body) => {
+    if (method === 'post') return void prompts.push([path, body.text]);
+    if (path === '/api/session/active') return active;
+    if (path.startsWith('/api/session/')) return { parentID: path.endsWith('child') ? 'ses_1' : undefined };
+    if (path.startsWith('/api/permission/request')) return path.includes('add-words') ? asks : [];
+    return [];
+  };
+  await new Promise((done) => setTimeout(done, 5));
+  let view = await observe(root, config, api);
+  assert.deepEqual(view.features.map((f) => [f.id, f.state]), [[change, 'working'], ['add-words', 'idle']]);
+  assert.ok(ledger.lookup(run).time > beat, 'a live agent keeps its slot without `gate watch`');
+  asks = [{ action: 'shell', resources: ['custom-publish now'] }];
+  view = await observe(root, config, api);
+  assert.match(view.features[1].detail, /custom-publish now/);
+  asks = [];
+  active = {};
+  await supervise(root, config, { api, print() {}, wait: async () => {}, rounds: 2 });
+  assert.deepEqual(prompts.map(([path]) => path), ['/api/session/ses_1/prompt', '/api/session/ses_3/prompt']);
+  assert.match(prompts[0][1], new RegExp(`no live agent: ${run}`));
+
+  // The archive reaching the integration branch ends the feature.
+  for (const cwd of [root, join(root, '../main-worktrees/add-words')])
+    mkdirSync(join(cwd, 'openspec/changes/archive/2026-01-01-add-words/factory'), { recursive: true });
+  assert.equal((await observe(root, config, api)).features[1].state, 'idle');
+  writeFileSync(join(root, 'openspec/changes/archive/2026-01-01-add-words/tasks.md'), 'done');
+  git('add', '.');
+  git('commit', '-qm', 'merge');
+  assert.equal((await observe(root, config, api)).features[1].state, 'merged');
+});
+
+test('resuming respects free agent slots, stops without progress and leaves blocked work alone', () => {
+  const memory = new Map();
+  const round = (free, progress = 'a') => {
+    const features = ['one', 'two'].map((id) => ({ id, state: 'idle', progress, runs: [] }));
+    return [plan({ features, free }, memory).map((f) => f.id), features.map((f) => f.state)];
+  };
+  assert.deepEqual(round(0), [[], ['waiting', 'waiting']]);
+  assert.deepEqual(round(1), [['one'], ['resumed', 'waiting']]);
+  for (let i = 0; i < 6; i++) round(8);
+  assert.deepEqual(round(8), [[], ['needs you', 'needs you']]);
+  assert.deepEqual(round(8, 'b')[1], ['resumed', 'resumed']);
+  const base = { id: 'x', session: 's', approvals: [], questions: 0, active: false, agents: 0 };
+  assert.equal(classify({ ...base, logStatus: 'BLOCKED' }).state, 'blocked');
+  assert.equal(classify({ ...base, questions: 1, active: true }).state, 'needs an answer');
+  assert.equal(classify({ ...base, session: undefined }).state, 'not started');
 });
 
 test('log check compares instants, so a local commit offset cannot hide a stale log', (t) => {

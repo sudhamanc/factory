@@ -79,13 +79,13 @@ The [eval harness](../evals/README.md) checks whether prompts change what a mode
 
 ## Parallel delivery
 
-The product analyst splits the requirement into demoable features before design. Even a single atomic outcome gets a roadmap row. Each feature is one OpenSpec change. The director dispatches OpenCode subagents. The CLI selects and reserves work locally. It does not contact GitHub, and only `feature start`, which you run yourself, creates a branch or opens a session.
+The product analyst splits the requirement into demoable features before design. Even a single atomic outcome gets a roadmap row. Each feature is one OpenSpec change. The director dispatches OpenCode subagents. The CLI selects and reserves work locally. It does not contact GitHub, and only `launch` and `feature start`, which you run yourself, create a branch or open a session.
 
-1. Preview the [roadmap](dashboard.md) from one coordinator checkout with `software-factory dispatch launch` for `docs/roadmap/launch.md`. Use lowercase kebab-case ids, comma-separated capability names, explicit dependencies and a final `Writes` column of literal project-relative files or directory prefixes. Include shared contracts, tests and lockfiles. A missing scope requires exclusive access.
-2. After the standards gate, `software-factory dispatch launch --claim --limit 4` reserves independent features in one SQLite transaction. Limits are 1–16, default [`parallel.features`](configuration.md#parallel-work). Only the new ready set may start. Active features and existing reservations consume slots, except features waiting for a person or a merge (`blocked`, `review`, `integrating`), which keep only their files. Missing archive evidence, dependency cycles, path overlaps and shared capabilities prevent unsafe dispatch. `assign` separately limits running agents across all features to `parallel.agents`.
-3. Commit the plan and project standards, then run `software-factory feature start add-export` in a separate terminal for each reserved feature. See [feature sessions](#feature-sessions). Keep reservations and roadmap edits in the coordinator.
+1. Preview the [roadmap](dashboard.md) from one coordinator checkout with `software-factory dispatch launch` for `docs/roadmap/launch.md`. Use lowercase kebab-case ids, comma-separated capability names, explicit dependencies and a final `Writes` column of literal project-relative files or directory prefixes. Include shared contracts, tests and lockfiles. Write `exclusive` for a feature that must run alone. `software-factory dispatch launch --check` names every row that blocks others, each shared path and any active change outside the roadmaps.
+2. After the standards gate, `software-factory dispatch launch --claim --limit 4` reserves independent features in one SQLite transaction. It refuses a roadmap that fails the check. Limits are 1–16, default [`parallel.features`](configuration.md#parallel-work). Only the new ready set may start. Active features and existing reservations consume slots, except features waiting for a person or a merge (`blocked`, `review`, `integrating`), which keep only their files. Missing archive evidence, dependency cycles, path overlaps and shared capabilities prevent unsafe dispatch. `assign` separately limits running agents across all features to `parallel.agents`.
+3. Commit the plan and project standards, then run `software-factory launch launch` once. It claims every ready feature, starts each director and [supervises them](#supervising-features). To open a single feature, use [`feature start`](#feature-sessions). Keep reservations and roadmap edits in the coordinator.
 4. In the feature checkout, `software-factory dispatch launch --build add-export` validates the branch and task plan. A build task looks like `- [ ] 1.1 [backend-developer] [files: src/export.js, src/export.test.js] Export CSV (req: export) — verify: unit tests`. Use numbered groups. Consecutive groups marked `(parallel)` can share a batch. A task with `[after: 1.1, 2.3]` straight after its file list waits only for the build tasks it names, and `[after: -]` waits for none. Shared files always keep plan order. Even one specialist can take several independent assignments. Only the director checks off verified work. It recomputes after each accepted report and passes the tasks still in progress with `--running 1.2,2.1`, so one slow task does not hold back unrelated work.
-5. Require explicit approval for Git writes and GitHub actions. Use one reviewed PR per feature. After the final evidence check, use `software-factory sync` in the feature checkout to restore the neutral prompts before committing. Run `software-factory sync --check` to confirm. In its checkout, run `software-factory dispatch launch --verify add-export <target-sha>` with the latest full target commit SHA. This read-only check requires the feature branch, a clean checkout, an up-to-date base and a nonempty diff inside the declared scope. It returns the exact head for review. Verify the target and PR head again before integration. Run required checks against the latest integration base using the [GitHub merge queue](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-a-pull-request-with-a-merge-queue) where configured. Otherwise integrate one PR at a time and retest when the base changes. Stop and replan if actual edits exceed declared scope.
+5. Git writes and GitHub actions follow [`autoApprove`](configuration.md#automatic-approval). Use one reviewed PR per feature. After the final evidence check, use `software-factory sync` in the feature checkout to restore the neutral prompts before committing. Run `software-factory sync --check` to confirm. In its checkout, run `software-factory dispatch launch --verify add-export <target-sha>` with the latest full target commit SHA. This read-only check requires the feature branch, a clean checkout, an up-to-date base and a nonempty diff inside the declared scope. It returns the exact head for review. Verify the target and PR head again before integration. Run required checks against the latest integration base using the [GitHub merge queue](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-a-pull-request-with-a-merge-queue) where configured. Otherwise integrate one PR at a time and retest when the base changes. Stop and replan if actual edits exceed declared scope.
 
 Reservations persist in the coordinator's ignored state directory. All directors must use the same checkout. After interruption, preview the roadmap and reconcile each current claim against its worktree, session and gate. A timeout never authorizes a second writer. Once integrated, verify the archive in the coordinator, mark the row `done`, and run `software-factory dispatch launch --release <claim-uuid>`. For canceled work, stop all writers before releasing and reconcile any remaining active change. Releasing alone does not complete a feature.
 
@@ -98,6 +98,26 @@ An OpenCode subagent always works in its parent session's directory, so one dire
 3. It opens OpenCode there with the `factory` agent. Running the command again reopens the same session. `--no-open` only prepares the worktree.
 
 In a feature checkout, `assign`, `handoff`, `gate` and `diagnose` use the coordinator's ledger, so pauses, the agent limit and the dashboard cover every feature. Tests, evidence and the factory log stay with the feature. After integration, return to the coordinator to mark the row `done` and release the reservation. Remove the worktree yourself with `git worktree remove`.
+
+### Supervising features
+
+`software-factory supervise` runs in the coordinator and needs OpenCode's background server. `launch` starts it for you. It checks every 30 seconds (`--interval`) and prints a table when something changes. `--once` prints the current state and prompts nobody.
+
+| State | Meaning |
+|---|---|
+| `working` | The director or one of its agents is running. Its agent slots are renewed, so `gate watch` is not needed. |
+| `needs approval`, `needs an answer` | A prompt is open in that session. The table shows the command. |
+| `held`, `blocked` | You paused a run, or the last report is BLOCKED. |
+| `waiting` | Idle until an agent slot is free. |
+| `resumed` | The director had stopped with work left and was prompted again. |
+| `needs you` | Three prompts in a row led to no new record. Open the session. |
+| `merged` | The archived change is on the integration branch. Mark the row `done` and release it. |
+
+It never answers a prompt for you. After releasing merged features, run `launch` again to claim the next ones.
+
+### Parking old changes
+
+An unfinished change keeps its files reserved. `software-factory park <change> --reason "<text>"` sets it aside, so it blocks no claims and uses no slot. Nothing is deleted. Parking is refused while one of its agents is working. `park --resume <change>` is refused while another feature may write the same files, and `park --list` shows what is parked.
 
 ## Handoffs
 

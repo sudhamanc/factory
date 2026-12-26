@@ -7,6 +7,7 @@ import { statusOf, isActionable, addressedTo } from '../cli/board.mjs';
 import { rows } from './plan.mjs';
 import { features } from '../dispatch.mjs';
 import { reservations } from '../cli/dispatch.mjs';
+import { parkedChanges } from '../cli/park.mjs';
 
 const exec = promisify(execFile);
 export const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24);
@@ -93,7 +94,7 @@ function conversations(roots, warnings) {
   return [...groups.values()].sort((a, b) => b.ts.localeCompare(a.ts));
 }
 
-export function project(roots, warnings = [], claims = [], limit = undefined) {
+export function project(roots, warnings = [], claims = [], limit = undefined, parked = new Set()) {
   const threads = conversations(roots, warnings),
     cards = new Map(),
     files = new Map();
@@ -131,7 +132,7 @@ export function project(roots, warnings = [], claims = [], limit = undefined) {
   const tracks = [...files.values()];
   const archived = new Set(), active = new Set();
   for (const card of cards.values()) (card.archived ? archived : active).add(card.id);
-  const queue = features(tracks, undefined, { claims, archived, active, limit });
+  const queue = features(tracks, undefined, { claims, archived, active, limit, parked });
   const waiting = new Map(queue.waiting.map((item) => [item.id, item.reason]));
   for (const t of tracks)
     for (const r of t.changes) {
@@ -172,6 +173,7 @@ export function project(roots, warnings = [], claims = [], limit = undefined) {
     if (c.archived) c.state = 'Archived';
     else if (newer && /final (?:test|verification)|re-verification pending/i.test(f.subject)) c.state = 'Verifying';
     else if (/^(BLOCKED|FAIL)/.test(c.status) && !resumed) c.state = 'Blocked';
+    else if (parked.has(c.id)) c.state = 'Parked';
     else if (c.roadmapStatus === 'blocked') c.state = 'Blocked';
     else if (c.reservation || active.has(c.id) || c.ts || c.derived || resumed || /^(in-progress|review|integrating)/i.test(c.roadmapStatus)) c.state = 'In progress';
     else if (c.issue || !c.track || c.roadmapStatus === 'done') c.state = 'Check evidence';
@@ -191,6 +193,7 @@ export function project(roots, warnings = [], claims = [], limit = undefined) {
       'Ready to start': 'Available for dispatch',
       'In progress': 'Await next handoff',
       Archived: 'Completed',
+      Parked: 'Resume with `park --resume`',
     }[c.state];
     if (c.integrationPending) c.next = 'Verify integration and release reservation';
     else if (c.reservation && !c.ts && !resumed && c.state === 'In progress') c.next = 'Reserved · ' + c.reservation.branch;
@@ -268,6 +271,6 @@ export function reader(base, paths, limit = undefined) {
         }
     }
     for (const k of cache.keys()) if (!used.has(k)) cache.delete(k);
-    return project(roots, warnings, reservations(base, paths), limit);
+    return project(roots, warnings, reservations(base, paths), limit, parkedChanges(base, paths));
   };
 }

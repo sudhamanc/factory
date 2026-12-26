@@ -6,10 +6,11 @@ import { join } from 'node:path';
 import { project } from '../config.mjs';
 import { coordinator } from '../coordinator.mjs';
 import { rows } from '../dashboard/plan.mjs';
-import { features, buildTasks, verifyFiles } from '../dispatch.mjs';
+import { features, buildTasks, checkRoadmap, verifyFiles } from '../dispatch.mjs';
 import { standards } from '../standards.mjs';
 import { requireEvidence } from '../evidence.mjs';
 import { requireValidation } from '../spec-validation.mjs';
+import { parkedChanges } from './park.mjs';
 import { recordPath, transaction } from './records.mjs';
 import { validName as valid, validChange } from '../identity.mjs';
 
@@ -68,6 +69,15 @@ export function verifyBranch(root, feature, config, target, command = git) {
   return { id: feature.id, target, head, files: files.length };
 }
 
+/** Changes in the coordinator's checkout, by where OpenSpec keeps them. */
+export function changeSets(root, paths) {
+  return {
+    archived: new Set(directories(recordPath(root, paths.changes, 'archive')).map((d) => d.replace(/^\d{4}-\d{2}-\d{2}-/, ''))),
+    active: new Set(directories(recordPath(root, paths.changes)).filter(validChange)),
+    parked: parkedChanges(root, paths),
+  };
+}
+
 function directories(dir) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
@@ -76,7 +86,7 @@ function directories(dir) {
 /** @param {Record<string, any>} [options] */
 export function dispatch(root, config, name, options = {}) {
   if (!valid(name)) throw Error('Expected a roadmap id');
-  const { claim = false, release, build, verify, target, running } = options;
+  const { claim = false, release, build, verify, target, running, check } = options;
   const { paths } = config;
   const limit = options.limit ?? (build ? config.parallel.agents : config.parallel.features);
   const run = (db) => {
@@ -106,10 +116,12 @@ export function dispatch(root, config, name, options = {}) {
         checkPath: (path) => recordPath(root, path),
       });
     }
-    const archived = new Set(directories(recordPath(root, paths.changes, 'archive'))
-      .map((d) => d.replace(/^\d{4}-\d{2}-\d{2}-/, '')));
-    const active = new Set(directories(recordPath(root, paths.changes)).filter(validChange));
-    const plan = features(tracks, name, { limit, claims, active, archived });
+    const sets = changeSets(root, paths);
+    const review = checkRoadmap(tracks, name, sets);
+    if (check) return review;
+    if (claim && !review.ok)
+      throw Error('Fix the roadmap before claiming:\n' + review.problems.map((p) => `  ${p.id}: ${p.problem}. ${p.fix}`).join('\n'));
+    const plan = features(tracks, name, { limit, claims, ...sets });
     if (claim) {
       const save = db.prepare('INSERT INTO claims VALUES (?,?)');
       for (const next of plan.ready) {
@@ -133,18 +145,21 @@ export function main([name, ...args]) {
   while (args.length) {
     const key = args.shift();
     if (key === '--claim') options.claim = true;
+    else if (key === '--check') options.check = true;
     else if (key === '--verify' && valid(args[0]) && args[1]) {
       options.verify = args.shift();
       options.target = args.shift();
     } else if (key === '--running' && args[0]) options.running = args.shift().split(',');
     else if (key === '--limit') options.limit = Number(args.shift());
     else if ((key === '--release' || key === '--build') && args[0] && !args[0].startsWith('-')) options[key.slice(2)] = args.shift();
-    else throw Error('Usage: dispatch <roadmap> [--limit 1..16] [--claim | --release <uuid> | --build <change> [--running <ids>] | --verify <change> <target-sha>]');
+    else throw Error('Usage: dispatch <roadmap> [--limit 1..16] [--check | --claim | --release <uuid> | --build <change> [--running <ids>] | --verify <change> <target-sha>]');
   }
-  if ([options.claim, options.build, options.release, options.verify].filter(Boolean).length > 1) throw Error('Choose one dispatch operation');
+  if ([options.check, options.claim, options.build, options.release, options.verify].filter(Boolean).length > 1) throw Error('Choose one dispatch operation');
   if (options.running && !options.build) throw Error('Use --running with --build');
   // Plans and diffs belong to the current checkout. Reservations live in the coordinator.
   const here = project(), { root, config } = options.build || options.verify ? here : coordinator();
   if ((options.claim || options.release) && root !== here.root) throw Error('Reserve and release features in the coordinator checkout');
-  console.log(JSON.stringify(dispatch(root, config, name, options), null, 2));
+  const result = dispatch(root, config, name, options);
+  console.log(JSON.stringify(result, null, 2));
+  if (options.check && !result.ok) process.exitCode = 1;
 }

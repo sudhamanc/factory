@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+Unattended features: no approval stalls, and roadmaps that claim in parallel.
+
+- **Changed default:** `autoApprove` lets commits, pushes, merges and a configured deployment run without a prompt. Commands that delete files, branches or GitHub data, and force pushes, are refused. Teardown still asks. Set it to `false` for the earlier prompts.
+- `assign` refuses a deployment without current test and review evidence.
+- `launch <roadmap>` claims every ready feature, starts its director without a terminal and supervises them.
+- `supervise` shows which features wait for an approval, an answer or a slot, renews the slots of live agents and prompts idle directors up to three times.
+- `dispatch <roadmap> --check` names rows without usable `Writes`, shared paths and active changes outside the roadmaps. `--claim` refuses until they are fixed. `exclusive` marks a feature that must run alone.
+- `park` sets an unfinished change aside so it stops blocking claims.
+- Upgrade: run `software-factory sync` and start a fresh OpenCode session. Replace `-` in the `Writes` column of unfinished rows.
+
 Fewer repeated stages, guarded fix rounds and one director per feature.
 
 - Docs are written before testing. Writing them after the reviews made the approvals stale, so every documented feature was tested and reviewed twice.

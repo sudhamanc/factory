@@ -16,28 +16,36 @@ function paths(text) {
   return names;
 }
 
+// `exclusive` states on purpose that a feature runs alone. `-` is an unknown scope.
+const EXCLUSIVE = 'exclusive';
+const declared = (writes) => Boolean(writes) && writes !== '-';
+const scopeOf = (writes) => (declared(writes) && writes !== EXCLUSIVE ? paths(writes) : null);
+
 const within = (a, b) => a === b || a.startsWith(b + '/');
 function overlaps(one, two) {
   if (!one.length || !two.length) return true; // legacy or unknown scope is exclusive
   return one.some((a) => two.some((b) => within(a, b) || within(b, a)));
 }
+// Name the first shared path or capability, so the roadmap can be corrected.
+const shared = (one, two) => one.find((a) => two.some((b) => within(a, b) || within(b, a)));
 // These features wait for a person or a merge, so no agent is working on them.
 // They keep their write scope but not their capacity slot.
 const PARKED = /^(blocked|review|integrating)$/i;
 const keys = (list) => list.map((s) => s.toLowerCase());
 
-export function features(tracks, name, { limit = 4, claims = [], archived = new Set(), active = new Set() } = {}) {
+export function features(tracks, name, { limit = 4, claims = [], archived = new Set(), active = new Set(), parked = new Set() } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 16) throw Error('Expected --limit 1 through 16');
   const all = tracks.flatMap((t) => t.changes);
   const candidates = name === undefined ? all : tracks.find((t) => t.name === name)?.changes;
   if (name !== undefined && !candidates?.length) throw Error('No features in roadmap');
   dependencies(tracks);
   const ids = new Map(all.map((c) => [c.id, c]));
-  const occupied = new Map(claims.map((c) => [c.id, c.resources]));
+  // A parked change holds neither files nor a slot until a person resumes it.
+  const occupied = new Map(claims.filter((c) => !parked.has(c.id)).map((c) => [c.id, c.resources]));
   const scopes = new Map();
   for (const c of all) {
     try {
-      const writes = c.writes && c.writes !== '-' ? paths(c.writes) : [];
+      const writes = scopeOf(c.writes) ?? [];
       const caps = (c.capabilities || '').split(',').map((s) => s.trim().toLowerCase());
       scopes.set(c.id, writes.length && caps.every((s) => /^[a-z][a-z0-9-]*$/.test(s))
         ? [...keys(writes), ...caps.map((s) => 'cap:' + s)]
@@ -45,18 +53,22 @@ export function features(tracks, name, { limit = 4, claims = [], archived = new 
     } catch {
       c.issue = 'Invalid write scope';
     }
+    if (parked.has(c.id)) continue;
     if (active.has(c.id) || /^(in-progress|blocked|review|integrating)$/i.test(c.status)) {
       if (!occupied.has(c.id)) occupied.set(c.id, scopes.get(c.id) || []);
     }
   }
-  for (const id of active) if (!occupied.has(id)) occupied.set(id, []);
+  for (const id of active) if (!occupied.has(id) && !parked.has(id)) occupied.set(id, []);
   let slots = limit - [...occupied.keys()].filter((id) => !PARKED.test(ids.get(id)?.status)).length;
   const ready = [], waiting = [], done = [];
-  for (const c of candidates) {
+  // An exclusive row would block every later one, so independent work goes first.
+  const order = [...candidates].sort((a, b) => Number(a.writes === EXCLUSIVE) - Number(b.writes === EXCLUSIVE));
+  for (const c of order) {
     const resources = scopes.get(c.id);
     const pending = c.deps.filter((id) => ids.get(id)?.status !== 'done' || !archived.has(id) || occupied.has(id));
     let reason = c.issue;
     if (!reason && c.deps.some((id) => ids.get(id)?.issue)) reason = 'Invalid prerequisite';
+    if (!reason && parked.has(c.id)) reason = 'Parked';
     if (!reason && occupied.has(c.id)) reason = 'Already active or reserved';
     if (!reason && c.status === 'done' && archived.has(c.id)) {
       done.push(c.id);
@@ -66,7 +78,7 @@ export function features(tracks, name, { limit = 4, claims = [], archived = new 
     if (!reason && pending.length) reason = 'Waiting for ' + pending.join(', ');
     if (!reason) {
       const conflict = [...occupied].find(([, scope]) => overlaps(resources, scope));
-      if (conflict) reason = 'Shared or unknown scope with ' + conflict[0];
+      if (conflict) reason = conflictReason(c, resources, conflict, ids);
       else if (slots <= 0) reason = 'Capacity reached';
     }
     if (reason) waiting.push({ id: c.id, reason });
@@ -79,11 +91,74 @@ export function features(tracks, name, { limit = 4, claims = [], archived = new 
   return { ready, waiting, done };
 }
 
+function conflictReason(row, own, [id, scope], ids) {
+  if (!own.length) return row.writes === EXCLUSIVE ? `Runs alone, after ${id}` : `No usable Writes or capabilities, so it waits for ${id}`;
+  if (scope.length) return `Shared scope with ${id}: ${shared(own, scope).replace(/^cap:/, 'capability ')}`;
+  if (!ids.has(id)) return `Unknown scope with ${id}: active, but in no roadmap`;
+  return ids.get(id).writes === EXCLUSIVE ? `Waits for ${id}, which runs alone` : `Unknown scope with ${id}: no usable Writes or capabilities`;
+}
+
+/**
+ * Explain what limits parallel work before anything is claimed. Problems must be
+ * fixed or stated on purpose. Conflicts only cost speed.
+ */
+export function checkRoadmap(tracks, name, { archived = new Set(), active = new Set(), parked = new Set() } = {}) {
+  const rows = tracks.find((t) => t.name === name)?.changes;
+  if (!rows?.length) throw Error('No features in roadmap');
+  dependencies(tracks);
+  const known = new Set(tracks.flatMap((t) => t.changes).map((c) => c.id));
+  const open = rows.filter((c) => c.status !== 'done' && !archived.has(c.id) && !parked.has(c.id));
+  const problems = [], scopes = new Map();
+  for (const c of open) {
+    const flag = (problem, fix) => problems.push({ id: c.id, problem, fix });
+    if (c.issue) flag(c.issue, 'Correct the Depends on cell');
+    const caps = (c.capabilities || '').split(',').map((s) => s.trim().toLowerCase());
+    const named = caps.every((s) => /^[a-z][a-z0-9-]*$/.test(s));
+    if (!named) flag('Capabilities are not slugs: ' + (c.capabilities || 'empty'), 'Use names such as user-login');
+    if (!declared(c.writes)) flag('No Writes, so it runs alone and blocks other features', 'List its files or directories, or write `exclusive`');
+    else {
+      try {
+        scopes.set(c.id, c.writes === EXCLUSIVE || !named ? [] : [...keys(paths(c.writes)), ...caps.map((s) => 'cap:' + s)]);
+      } catch {
+        flag('Invalid Writes: ' + c.writes, 'Use literal paths, such as `src/export` instead of `src/export/**`');
+      }
+    }
+  }
+  for (const id of active)
+    if (!known.has(id) && !parked.has(id))
+      problems.push({ id, problem: 'Active change in no roadmap, so it blocks every feature', fix: `Archive it, add it to a roadmap or run \`park ${id}\`` });
+  // One entry per shared path: a single manifest often serializes a whole roadmap.
+  const claims = new Map();
+  for (const [id, scope] of scopes)
+    for (const [other, theirs] of scopes) {
+      if (id === other) continue;
+      for (const path of scope.filter((a) => theirs.some((b) => within(b, a)))) {
+        if (!claims.has(path)) claims.set(path, new Set());
+        claims.get(path).add(id).add(other);
+      }
+    }
+  const conflicts = [...claims].map(([path, ids]) => ({ on: path.replace(/^cap:/, 'capability '), features: [...ids] }));
+  const exclusive = open.filter((c) => c.writes === EXCLUSIVE).map((c) => c.id);
+  return { ok: !problems.length, open: open.length, problems, conflicts, exclusive, parked: [...parked] };
+}
+
+/** Names of the features that hold files a resumed change would need. */
+export function resumeConflicts(tracks, id, options) {
+  const parked = new Set(options.parked);
+  parked.delete(id);
+  const row = tracks.flatMap((t) => t.changes).find((c) => c.id === id);
+  const scope = row && scopeOf(row.writes);
+  const own = scope ? [...keys(scope), ...row.capabilities.split(',').map((s) => 'cap:' + s.trim().toLowerCase())] : [];
+  const others = new Map(options.claims.filter((c) => c.id !== id && !parked.has(c.id)).map((c) => [c.id, c.resources]));
+  for (const other of options.active) if (other !== id && !parked.has(other) && !others.has(other)) others.set(other, []);
+  return [...others].filter(([, held]) => overlaps(own, held)).map(([other]) => other);
+}
+
 // Apply the same literal scope to the entire PR, including both sides of renames.
 // A feature owns its own change records, board messages and capability specs.
 export function verifyFiles(feature, config, files) {
   const { changes, board, roadmaps } = config.paths;
-  const allowed = feature.writes && feature.writes !== '-' ? paths(feature.writes) : null;
+  const allowed = scopeOf(feature.writes);
   const capabilities = feature.capabilities.split(',').map((item) => item.trim());
   const specs = posix.join(posix.dirname(changes), 'specs');
   for (const file of files) {
@@ -125,7 +200,7 @@ function checkTarget(file, config, scope, { id, owner, stage, change, checkPath 
 /** Check the files the director declares for a fix. Issue IDs have no plan entry to read them from. */
 export function fixTargets(text, config, writes, { stage, agent, assigned, change, checkPath }) {
   const files = [...new Set(paths(text))];
-  const scope = writes && writes !== '-' ? paths(writes) : null;
+  const scope = scopeOf(writes);
   for (const file of files) {
     checkTarget(file, config, scope, { id: assigned, owner: agent, stage, change, checkPath });
     if (file.toLowerCase() === 'changelog.md' && (stage !== 'docs' || !scope)) throw Error('Reserve CHANGELOG.md for one integration writer');
@@ -136,7 +211,7 @@ export function fixTargets(text, config, writes, { stage, agent, assigned, chang
 // Validate the complete plan before selecting a batch. Later stages and checked
 // tasks must be safe even when the current batch is full or a group is blocked.
 export function validateTasks(text, config, writes, /** @type {{ change?: string, checkPath?: (path: string) => unknown }} */ { change, checkPath } = {}) {
-  const scope = writes && writes !== '-' ? paths(writes) : null;
+  const scope = scopeOf(writes);
   const seen = new Set();
   const builds = new Set();
   const groups = [];

@@ -101,6 +101,7 @@ export function init(root, options = {}) {
     loops: DEFAULTS.loops,
     parallel: DEFAULTS.parallel,
     coverage: DEFAULTS.coverage,
+    autoApprove: DEFAULTS.autoApprove,
     approvals: DEFAULTS.approvals,
     deny: DEFAULTS.deny,
     developers,

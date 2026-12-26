@@ -6,10 +6,11 @@ import { randomUUID } from 'node:crypto';
 import { coordinator } from '../coordinator.mjs';
 import { checkpoint, gate, working } from '../dashboard/control.mjs';
 import { fixTargets } from '../dispatch.mjs';
-import { requireTest } from '../evidence.mjs';
+import { requireEvidence, requireTest } from '../evidence.mjs';
 import { requireValidation } from '../spec-validation.mjs';
 import { addressedTo, loadMessages, postStatus, threadRows } from './board.mjs';
 import { acceptHandoff, assignedTasks, checkStage, featureCheckout, featureWrites, issueIds, validateHandoff } from './handoff.mjs';
+import { parkedChanges } from './park.mjs';
 import { checkEntry, recordEntry } from './log.mjs';
 import { recordPath, withLogLock } from './records.mjs';
 
@@ -61,12 +62,15 @@ function siblings(checkout, config, runs, own) {
 export async function assign(root, config, { change, stage, agent, assigned = 'n/a', files = undefined }) {
   checkStage(config, { change, stage, agent });
   if (stage === 'build' && assigned === 'n/a') throw Error('Build requires assigned tasks or issues');
+  if (parkedChanges(root, config.paths).has(change)) throw Error(`${change} is parked. Run \`park --resume ${change}\` first`);
   const checkout = featureCheckout(root, change);
   // Acceptance needs these receipts. Fail now rather than after the agent ran.
   const parents = {};
   if (!['brief', 'scope', 'intake', 'requirements', 'validate-spec'].includes(stage)) {
     const { key } = requireValidation(checkout, config, change);
     if (stage === 'test') parents.validationRun = key;
+    // A deployment may run without a person, so its evidence is checked here.
+    if (stage === 'deploy') requireEvidence(checkout, config, change);
     if (stage.startsWith('review-')) Object.assign(parents, requireTest(checkout, config, change));
   }
   const tasks = assignedTasks(checkout, config, { change, stage, agent, assigned });

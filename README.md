@@ -270,7 +270,7 @@ Build a Node.js library for formatting text. Use ES modules and no external depe
 Keep implementation files in src/ and colocate unit tests as *.test.mjs.
 Use node:test and node:assert/strict. Check invalid inputs and empty strings.
 Run node --test --experimental-test-coverage from the project root.
-Require explicit approval for Git writes and any external action. Do not deploy.
+Do not deploy.
 ```
 
 An empty repository has no test scripts to detect. For this example set `developers.software-engineer.checks` and `roles.test-engineer.checks` to the following JSON array. Keep the surrounding configuration intact.
@@ -335,9 +335,9 @@ The command selects the Factory director. The first run proceeds through these c
 
 1. **Architecture.** The solution architect uses the `architecture-brief` skill to establish `docs/architecture/brief.md`. Review the assumptions and constraints.
 2. **Scope.** The analyst writes a roadmap under `docs/roadmap/` with feature IDs, acceptance criteria, dependencies and expected write paths. The director reserves independent work and runs up to eight agents at once by default.
-3. **Git approvals.** Review the proposed base and staged paths before authorizing a commit. A fresh repository needs its first commit before Git can create feature worktrees. Include the reviewed setup files, project-local skills, brief and roadmap. Exclude `.factory/state/`, secrets and unrelated edits. For several features, run `software-factory feature start <id>` in one terminal per feature. It creates the worktree and opens that feature's own director.
+3. **Git.** Commits, pushes, merges and a configured deployment run without prompts once their gates pass, and deleting commands are refused. Set [`autoApprove`](docs/configuration.md#automatic-approval) to `false` to review each one. A fresh repository needs its first commit before Git can create feature worktrees. Include the reviewed setup files, project-local skills, brief and roadmap. Exclude `.factory/state/`, secrets and unrelated edits. Then run `software-factory launch <roadmap>` once. It claims the ready features, starts a director for each in its own worktree and shows which ones need you.
 4. **Independent validation.** The validator looks for a case that satisfies the proposal but fails the intended outcome. Insufficient evidence pauses that feature. Other independent features can proceed.
-5. **Plan review.** `--checkpoint plan` pauses before implementation. Planning files and Git approval requests can appear earlier. Review each feature's proposal, design, task owners, file scopes and checks in `openspec/changes/<id>/` before approving the build.
+5. **Plan review.** `--checkpoint plan` pauses before implementation. Review each feature's proposal, design, task owners, file scopes and checks in `openspec/changes/<id>/` before approving the build.
 
 ### Validate the spec before building
 
@@ -416,7 +416,7 @@ flowchart TD
     class a,b,ai,bi work
 ```
 
-Each worktree has [its own director session](docs/how-it-works.md#feature-sessions), started with `software-factory feature start <id>`. OpenCode launches the specialists. The CLI coordinates reservations and validates assignments. Overlapping files or capabilities can delay a feature even when agents are available. GitHub pushes, PR creation and merges require separate approval.
+Each worktree has [its own director session](docs/how-it-works.md#feature-sessions), started with `software-factory feature start <id>`. OpenCode launches the specialists. The CLI coordinates reservations and validates assignments. Overlapping files or capabilities can delay a feature even when agents are available. GitHub pushes, PR creation and merges follow [`autoApprove`](docs/configuration.md#automatic-approval).
 
 ### GitHub integration
 
@@ -428,12 +428,12 @@ flowchart TD
     accDescr: One branch and worktree carry each feature. The director checks the committed diff and verifies integration before releasing the reservation.
     base["Approved base commit"] --> branch["One branch and worktree<br/>change/add-word-count"]
     branch --> archive["Document, pass checks and archive"]
-    archive --> commit["Review files and approve commit"]
+    archive --> commit["Review files and commit"]
     commit --> verify{"Clean checkout,<br/>current base and allowed files?"}
     verify -->|No| fix["Reconcile with the owner<br/>and retest"]
     fix --> commit
-    verify -->|Yes| pr["Approve push and open one PR"]
-    pr --> ci["Required CI, reviews<br/>and merge approval"]
+    verify -->|Yes| pr["Push and open one PR"]
+    pr --> ci["Required CI<br/>and reviews"]
     ci --> queued{"Merge queue enabled?"}
     queued -->|Yes| merge["Use protected queue"]
     queued -->|No| serial["Integrate one at a time<br/>Retest on base changes"]
@@ -517,6 +517,9 @@ printf '%s\n' '{"reason":"The original conclusion was reversed"}' | software-fac
 | Inspect active changes and blockers | OpenCode | `/factory-status` |
 | Preview dependencies, reservations and waiting reasons | Terminal | `software-factory dispatch text-tools` |
 | Continue interrupted work | OpenCode | `/factory-resume text-tools` |
+| Claim and start every ready feature | Terminal | `software-factory launch text-tools` |
+| See what each feature waits for | Terminal | `software-factory supervise --once` |
+| Set an old change aside | Terminal | `software-factory park add-slugs` |
 | Start or reopen one reserved feature | Terminal | `software-factory feature start add-slugs` |
 | Find out why a change looped, stalled or took long | OpenCode | `/factory-diagnose add-slugs The test stage failed three times` |
 

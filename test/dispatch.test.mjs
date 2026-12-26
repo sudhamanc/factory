@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdirSync, mkdtempSync, writeFileSync, rmdirSync, unlinkSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { features, buildTasks } from '../src/dispatch.mjs';
+import { features, buildTasks, checkRoadmap } from '../src/dispatch.mjs';
 import { dispatch, reservations, verifyBranch } from '../src/cli/dispatch.mjs';
 import { rows } from '../src/dashboard/plan.mjs';
 import { project } from '../src/dashboard/state.mjs';
@@ -39,6 +39,38 @@ test('require integration and archive evidence and reject invalid dependencies',
     assert.match(result.waiting.at(-1).reason, /cycle|range|reference/);
   }
   assert.match(plan(roadmap.replace('src/api', '../outside')).waiting[0].reason, /Invalid/);
+});
+
+test('the roadmap check names every row that limits parallel work', () => {
+  const check = (text, options) => checkRoadmap([track(text)], 'launch', options);
+  const clean = check(roadmap);
+  assert.equal(clean.ok, true);
+  assert.deepEqual(clean.conflicts, [
+    { on: 'src/api', features: ['add-api', 'add-app'] },
+    { on: 'capability api', features: ['add-api', 'add-other'] },
+  ]);
+  const problem = (text, options) => check(text, options).problems.map((p) => [p.id, p.problem]);
+  assert.match(problem(roadmap.replace('| web |', '| - |'))[0].join(), /add-ui,No Writes/);
+  assert.match(problem(roadmap.replace('| web |', '| web/** |'))[0].join(), /add-ui,Invalid Writes/);
+  assert.match(problem(roadmap.replace('| ui |', '| User Login |'))[0].join(), /add-ui,Capabilities/);
+  assert.match(problem(roadmap, { active: new Set(['old']) })[0].join(), /old,Active change in no roadmap/);
+  assert.deepEqual(problem(roadmap, { active: new Set(['old']), parked: new Set(['old']) }), []);
+  assert.deepEqual(check(roadmap.replace('| web |', '| exclusive |')).exclusive, ['add-ui']);
+});
+
+test('exclusive rows wait for independent work and parked changes block nothing', () => {
+  const alone = roadmap.replace('src/api, package.json', 'exclusive');
+  assert.deepEqual(plan(alone).ready.map((c) => c.id), ['add-ui', 'add-app', 'add-other']);
+  assert.match(plan(alone).waiting.find((c) => c.id === 'add-api').reason, /Runs alone, after add-ui/);
+  const active = new Set(['old']);
+  assert.equal(plan(roadmap, { active }).ready.length, 0);
+  assert.match(plan(roadmap, { active }).waiting[0].reason, /old: active, but in no roadmap/);
+  assert.equal(plan(roadmap, { active, parked: active }).ready.length, 2);
+  // A parked claim frees its files as well as its slot.
+  const parked = new Set(['add-api']);
+  const next = plan(roadmap, { claims: plan().ready, parked });
+  assert.deepEqual(next.ready.map((c) => c.id), ['add-app', 'add-other']);
+  assert.equal(next.waiting.find((c) => c.id === 'add-api').reason, 'Parked');
 });
 
 const tasks = [

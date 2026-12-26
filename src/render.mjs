@@ -103,6 +103,28 @@ function recordScopes(role, config, change) {
   return names.map((name) => base + name);
 }
 
+// Nobody watches an automatic run, so a deletion is refused instead of asked: a
+// prompt would stall the run. These match command text. They cannot see what a
+// script, build tool or interpreter deletes. `git -C <dir> …` is covered too.
+const git = (...forms) => forms.flatMap((form) => ['git ' + form, 'git -* ' + form]);
+const DELETIONS = [
+  'rm *', '*/rm *', 'rmdir *', '*/rmdir *', 'unlink *', 'shred *', 'trash *', 'rimraf *', 'npx rimraf *', 'npx * rimraf *',
+  'find *-delete*', 'find *-exec*rm *', 'find *-ok*rm *', 'xargs *rm *', 'xargs *rmdir *', 'xargs *unlink *',
+  ...git('clean *', 'rm *', 'reset *--hard*', 'stash drop *', 'stash clear *', 'worktree remove *', 'update-ref -d *', 'update-ref * -d *'),
+  ...git('branch -d*', 'branch -D*', 'branch * -d *', 'branch * -D *', 'branch *--delete*', 'tag -d*', 'tag * -d *', 'tag *--delete*'),
+  // Force pushes drop commits from the remote. `:name` deletes a branch, `+name` forces it.
+  ...git('push *--force*', 'push -f*', 'push * -f*', 'push *--delete*', 'push -d *', 'push * -d *', 'push *--mirror*', 'push *--prune*',
+    'push * :*', 'push * +*', 'push * "+*', "push * '+*", 'push * ":*', "push * ':*"),
+  ...['repo', 'release', 'label', 'run', 'cache', 'secret', 'variable', 'issue', 'gist', 'project', 'codespace', 'ssh-key', 'gpg-key']
+    .map((noun) => `gh ${noun} delete*`),
+  'gh project item-delete *', 'gh project field-delete *', 'gh repo deploy-key delete *',
+  'gh api *DELETE*', 'gh api *delete*',
+  'gh pr merge *--delete-branch*', 'gh pr merge -d*', 'gh pr merge * -d *', 'gh pr close *--delete-branch*', 'gh pr close -d*', 'gh pr close * -d *',
+  // The same flags as the last word of the command.
+].flatMap((pattern) => (/ -[dD] \*$/.test(pattern) ? [pattern, pattern.slice(0, -2)] : [pattern]));
+// Merging past required checks would skip the gates that replace the prompt.
+const BYPASSES = ['gh pr merge *--admin*'];
+
 function deploymentRules(role, config) {
   if (!config.deployment) return [];
   const rules = [];
@@ -113,7 +135,9 @@ function deploymentRules(role, config) {
     rules.push(rule('shell', operation.join(' ') + ' *', 'deny'));
   }
   if (config.stages.deploy && role === 'devops-engineer')
-    for (const command of commands) rules.push(rule('shell', command, 'ask'));
+    // Teardown always asks. It destroys resources, and a person has just chosen it.
+    for (const command of commands)
+      rules.push(rule('shell', command, config.autoApprove && command === config.deployment.deploy ? 'allow' : 'ask'));
   return rules;
 }
 
@@ -155,7 +179,7 @@ export function permissions(role, config, writes, change) {
   }
   if (role !== 'factory') {
     for (const cli of new Set(['software-factory', config.cli])) {
-      for (const action of ['log', 'gate', 'handoff', 'evidence', 'validation', 'lessons', 'sync', 'init', 'diagnose', 'intake', 'assign', 'feature']) {
+      for (const action of ['log', 'gate', 'handoff', 'evidence', 'validation', 'lessons', 'sync', 'init', 'diagnose', 'intake', 'assign', 'feature', 'launch', 'supervise', 'park']) {
         const command = cli + ' ' + action;
         rules.push(rule('shell', command, 'deny'), rule('shell', command + ' *', 'deny'));
       }
@@ -177,10 +201,11 @@ export function permissions(role, config, writes, change) {
       // Only a person confirms intake, from their own terminal.
       rules.push(rule('shell', cli + ' intake confirm', 'deny'), rule('shell', cli + ' intake confirm *', 'deny'));
       // A person opens feature sessions. The command starts an interactive terminal.
-      rules.push(rule('shell', cli + ' feature *', 'deny'));
+      for (const action of ['feature', 'launch', 'supervise']) rules.push(rule('shell', cli + ' ' + action + ' *', 'deny'));
     }
   }
-  for (const cmd of guarded) rules.push(rule('shell', cmd, role === 'factory' ? 'ask' : 'deny'));
+  for (const cmd of guarded) rules.push(rule('shell', cmd, role !== 'factory' ? 'deny' : config.autoApprove ? 'allow' : 'ask'));
+  if (config.autoApprove) for (const cmd of [...DELETIONS, ...BYPASSES]) rules.push(rule('shell', cmd, 'deny'));
   for (const d of config.deny) rules.push(rule('shell', d, 'deny'));
   return rules.join('\n');
 }
@@ -233,6 +258,7 @@ export function render(root, config, /** @type {{ change?: string }} */ { change
     ...config.paths,
     loops: config.loops,
     parallel: config.parallel,
+    autoApprove: config.autoApprove,
     coverage: config.coverage,
     threatModel: config.stages.threatModel,
     deploy: config.stages.deploy,

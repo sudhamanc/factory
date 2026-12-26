@@ -50,6 +50,10 @@ export const DEFAULTS = {
   // sessions across all of them. Two reviewers per feature need two sessions.
   parallel: { features: 4, agents: 8 },
   coverage: 80,
+  // Commits, pushes, pull requests, merges and the configured deploy command run
+  // without a prompt once their gates pass, and commands that delete are refused.
+  // Set to false to ask a person for each of them instead.
+  autoApprove: true,
   approvals: ['git push *', 'git reset --hard *', 'git clean *', 'rm -rf *'],
   deny: ['sudo *'],
   developers: {
@@ -255,6 +259,7 @@ export function validate(config) {
   }
   if (config.stages?.deploy || config.deployment !== undefined) validateDeployment(errors, config.deployment);
   if (!strings(config.approvals) || !strings(config.deny)) errors.push('approvals and deny must be lists of commands');
+  if (typeof config.autoApprove !== 'boolean') errors.push('autoApprove: expected a boolean');
   if (!literalCommand(config.cli)) errors.push('cli: expected a literal command');
   validatePractices(errors, config);
   for (const key of Object.keys(DEFAULTS.evidence))

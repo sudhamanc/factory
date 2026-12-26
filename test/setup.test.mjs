@@ -82,7 +82,7 @@ test('init adds a configured factory without unresolved placeholders', async (t)
   );
   assert.match(backend, /resource: "git push \*"\n    effect: deny/);
   assert.doesNotMatch(backend, /resource: "git push \*"\n    effect: ask/);
-  assert.match(await read(root, '.opencode/agents/factory.md'), /resource: "git push \*"\n    effect: ask/);
+  assert.match(await read(root, '.opencode/agents/factory.md'), /resource: "git push \*"\n    effect: allow/);
   assert.match(backend, /`npm run lint`/);
   assert.match(await read(root, '.factory/.gitignore'), /state\//);
   assert.throws(() => init(root), /already exists/);

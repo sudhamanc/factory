@@ -24,6 +24,7 @@ Everything project-specific lives in `.factory/config.json` (plus optional `.fac
   "loops": { "test": 3, "review": 2, "design": 2 },
   "parallel": { "features": 4, "agents": 8 },  // simultaneous features, and specialist sessions across them
   "coverage": 80,
+  "autoApprove": true,                     // integrate without prompts; refuse deleting commands
   "approvals": ["git push *", "git reset --hard *", "git clean *", "rm -rf *"],
   "deny": ["sudo *"],
   "developers": {
@@ -144,9 +145,26 @@ Both accept 1–16. More sessions reach model rate limits sooner and run more te
 
 ## Approvals and denials
 
-The director can dispatch configured specialists and Explore. Direct edits are limited to task checklists, roadmap status and archived spec updates. Generated permissions deny direct reads and edits of common environment and private key files. Git commits, pushes, merges, rebases, worktree creation and PR mutations use approval rules for the director and deny rules for specialists. These [OpenCode permissions](https://opencode.ai/docs/permissions/) govern matching tool calls. Keep branch protection, CI checks and credential isolation in place.
+The director can dispatch configured specialists and Explore. Direct edits are limited to task checklists, roadmap status and archived spec updates. Generated permissions deny direct reads and edits of common environment and private key files. Git commits, pushes, merges, rebases, worktree creation and PR mutations belong to the director and are denied to specialists. These [OpenCode permissions](https://opencode.ai/docs/permissions/) govern matching tool calls. Keep branch protection, CI checks and credential isolation in place.
 
 `approvals` become `ask` rules and `deny` become `deny` rules on every agent's shell permissions, so these commands always need a human or never run.
+
+### Automatic approval
+
+`autoApprove` is `true` by default. Run `software-factory sync` and start a fresh OpenCode session after changing it.
+
+| Commands | `true` | `false` |
+|---|---|---|
+| Commit, push, rebase, merge, create a worktree, create or merge a PR (director) | Run | Ask |
+| `deployment.deploy` (DevOps engineer, only with `stages.deploy`) | Run | Ask |
+| `deployment.teardown` | Ask | Ask |
+| Deleting files, branches, tags, stashes, worktrees or GitHub data, `git reset --hard`, any force push | Refused | Only those in `approvals` ask |
+| `gh pr merge --admin` | Refused | Ask |
+| Your own `approvals`, such as `npm publish *` | Ask | Ask |
+
+The checks stay in force. `assign` refuses a deployment without current test and review evidence. Before a merge the director runs `dispatch --verify`, which needs the same evidence, a clean checkout and an up-to-date base. That order is an instruction to the director, not a permission rule, so protect the integration branch on GitHub with required checks. A project `AGENTS.md` that requires approval for Git writes still applies: remove that line if you want automatic runs.
+
+Refusals match the text of a command. They cannot see deletions made by a script, a build tool or an interpreter, by an agent's file editing tool inside its own write scope, or by GitHub's setting that deletes merged branches. Keep backups and limit the credentials the agents can reach.
 
 ### Deployment policy
 
@@ -164,7 +182,7 @@ Leave `stages.deploy` false unless the project has reviewed both deployment and 
 
 Commands must be distinct literal invocations. Put the exact target last, as a positional argument or as `--target=staging`. Wildcards, shell operators, substitutions and pipelines are rejected. Do not include credentials. Run `software-factory sync` after changing this policy.
 
-Generated rules deny variants of the declared operations and ask for separate approval of the exact deployment and teardown commands for the DevOps engineer. A matching project denial takes precedence. Reject a command if the action or target differs. Approve only once and avoid saving persistent approvals. Confirm the tool policy in the target project. Shell permissions cannot isolate arbitrary code or enforce permissions at the cloud provider.
+Generated rules deny variants of the declared operations and allow the DevOps engineer only the exact deployment and teardown commands. Teardown always asks. Deployment asks when [`autoApprove`](#automatic-approval) is `false`. A matching project denial takes precedence. Reject a command if the action or target differs. Approve only once and avoid saving persistent approvals. Confirm the tool policy in the target project. Shell permissions cannot isolate arbitrary code or enforce permissions at the cloud provider.
 
 ## Telemetry
 

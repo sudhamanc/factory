@@ -8,6 +8,7 @@ import { init } from '../src/cli/setup.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { gate } from '../src/dashboard/control.mjs';
 import { assign, recordHandoff } from '../src/cli/assign.mjs';
+import { park, resume } from '../src/cli/park.mjs';
 import { postStatus } from '../src/cli/board.mjs';
 import { implementationDigest, requireEvidence } from '../src/evidence.mjs';
 import { requireValidation, validationInputs } from '../src/spec-validation.mjs';
@@ -104,11 +105,19 @@ test('one call dispatches and one call records a report, across coordinator and 
 });
 
 test('dispatch fails before the agent runs when acceptance would fail later', async (t) => {
-  const { feature, write, dispatch, validate, board } = await setup(t);
+  const { root, config, feature, write, dispatch, validate, board } = await setup(t);
   await assert.rejects(dispatch('build', 'backend-developer', '1.1'), /Missing spec validation/);
   await validate();
   const posted = board().length;
   await assert.rejects(dispatch('review-code', 'code-reviewer', 'n/a'), /No test|stale test/);
+  const deployable = { ...config, stages: { ...config.stages, deploy: true } };
+  await assert.rejects(assign(root, deployable, { change, stage: 'deploy', agent: 'devops-engineer' }), /No test or review evidence|stale/);
+  mkdirSync(join(root, base), { recursive: true });
+  await assert.rejects(async () => {
+    park(root, config, change);
+    await dispatch('hld', 'solution-architect', 'n/a');
+  }, /is parked/);
+  resume(root, config, change);
   await assert.rejects(dispatch('build', 'code-reviewer', '1.1'), /Wrong evidence owner/);
   await assert.rejects(dispatch('build', 'backend-developer', 'n/a'), /requires assigned/);
   await assert.rejects(dispatch('build', 'frontend-developer', '1.1'), /owner or stage mismatch/);

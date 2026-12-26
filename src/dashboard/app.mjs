@@ -207,7 +207,7 @@ function overview() {
       ['Ready to start', cards().filter((c) => c.state === 'Ready to start').length, 'kanban/ready', 'blue'],
       [
         'Waiting / check',
-        cards().filter((c) => ['Waiting', 'Check evidence'].includes(c.state)).length,
+        cards().filter((c) => ['Waiting', 'Check evidence', 'Parked'].includes(c.state)).length,
         'kanban/waiting',
       ],
       ['Archived', cards().filter((c) => c.archived).length, 'kanban/done', 'green'],
@@ -233,7 +233,7 @@ function kanban() {
     ['active', 'In progress', (c) => c.column === 'in-progress'],
     ['blocked', 'Blocked', (c) => c.column === 'blocked'],
     ['ready', 'Ready to start', (c) => c.state === 'Ready to start'],
-    ['waiting', 'Waiting / check', (c) => ['Waiting', 'Check evidence'].includes(c.state)],
+    ['waiting', 'Waiting / check', (c) => ['Waiting', 'Check evidence', 'Parked'].includes(c.state)],
     ['done', 'Archived', (c) => c.archived],
   ];
   return (

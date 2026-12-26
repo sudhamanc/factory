@@ -48,7 +48,8 @@ test('deployment is off by default and requires two exact, distinct target-bound
   const ops = 'devops-engineer';
   for (const command of [cfg.deployment.deploy, cfg.deployment.teardown]) {
     assert.ok(prompt(agents, ops).includes(command));
-    assert.equal(effect(agents, ops, 'shell', command), 'ask');
+    assert.equal(effect(agents, ops, 'shell', command), command === cfg.deployment.deploy ? 'allow' : 'ask');
+    assert.equal(effect(files({ ...cfg, autoApprove: false }, 'add-export'), ops, 'shell', command), 'ask');
     assert.equal(effect(agents, 'backend-developer', 'shell', command), 'deny');
     assert.equal(effect(agents, ops, 'shell', command.replace('staging', 'production')), 'deny');
     assert.equal(effect(agents, ops, 'shell', command + ' --force'), 'deny');
@@ -57,6 +58,29 @@ test('deployment is off by default and requires two exact, distinct target-bound
   const disabled = files(cfg, 'add-export');
   assert.equal(effect(disabled, ops, 'shell', cfg.deployment.deploy), 'deny');
   assert.doesNotMatch(prompt(disabled, ops), /## Mode .deploy./);
+});
+
+test('integration runs without prompts while deletions and gate bypasses are refused', () => {
+  const agents = files(DEFAULTS, 'add-export');
+  const manual = files({ ...DEFAULTS, autoApprove: false }, 'add-export');
+  for (const command of ['git commit -m "Add export"', 'git push', 'git push -u origin change/add-export', 'git merge main', 'git rebase main',
+    'git worktree add ../x', 'gh pr create --title "Let users delete drafts"', 'gh pr merge 7 --squash --match-head-commit abc']) {
+    assert.equal(effect(agents, 'factory', 'shell', command), 'allow', command);
+    assert.equal(effect(manual, 'factory', 'shell', command), 'ask', command);
+    assert.equal(effect(agents, 'backend-developer', 'shell', command), 'deny', command);
+  }
+  for (const command of ['rm notes.md', 'rm -rf build', '/bin/rm -r x', 'rmdir x', 'unlink x', 'find . -name x -delete', 'find . -exec rm {} +', 'ls | xargs rm',
+    'xargs -0 rm -f', 'git clean -fd', 'git rm x', 'git reset --hard HEAD~1', 'git -C ../x clean -fd', 'git branch -D old', 'git branch --delete old', 'git tag -d v1',
+    'git stash drop', 'git worktree remove ../x', 'git push --force', 'git push -f origin main', 'git push origin main --force-with-lease', 'git push -fu origin x',
+    'git push origin --delete x', 'git push origin :x', 'git push origin +main', 'git push --mirror', 'git -C ../x push --force', 'gh repo delete a/b --yes',
+    'gh release delete v1', 'gh api -X DELETE repos/a/b', 'gh pr merge 7 --squash --delete-branch', 'gh pr merge 7 -d', 'gh pr merge 7 --admin'].filter((c) => !c.includes('|')))
+    for (const role of ['factory', 'backend-developer', 'devops-engineer']) assert.equal(effect(agents, role, 'shell', command), 'deny', role + ': ' + command);
+  // Names that merely contain a flag's letters stay usable.
+  for (const command of ['git branch add-dashboard', 'git push origin change/add-force-field', 'npm run format', 'git tag v1-draft'])
+    assert.notEqual(effect(agents, 'factory', 'shell', command), 'deny', command);
+  assert.doesNotMatch(prompt(agents, 'factory'), /Require explicit approval for commits/);
+  assert.match(prompt(manual, 'factory'), /Require explicit approval for commits/);
+  assert.throws(() => validate({ ...DEFAULTS, autoApprove: 'yes' }), /autoApprove/);
 });
 
 test('only the assigned specialist can edit each report, including under broad product globs', () => {
