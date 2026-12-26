@@ -15,6 +15,12 @@ export function estimate(totals, rates) {
   }
   return Number.isFinite(usd) ? usd : null;
 }
+export function roleNames(runs, sessions, extra = []) {
+  return [
+    ...new Set([...runs.map((r) => r.agent), ...sessions.map((s) => s.role), ...extra].filter(Boolean)),
+  ].sort();
+}
+
 export function usage(observations) {
   const leaves = observations.filter((o) => billable.has(o.type));
   const sum = (k) =>

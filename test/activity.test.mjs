@@ -66,3 +66,16 @@ test('Distinguish estimates and provider records during telemetry outages', asyn
   assert.equal(estimate(totals, { input: 2, output: 0 }), 2);
   assert.equal(estimate({ ...totals, read: null }, { input: 2, output: 0 }), null);
 });
+
+test('Archived sessions stay archived even when the active list is stale', async () => {
+  const read = async (path) => {
+    if (path === '/api/project') return [{ canonical: '/here', id: 'one' }];
+    if (path === '/api/session/active') return { data: { archived: { type: 'running' } } };
+    return {
+      data: [{ ...sample, id: 'archived', agent: 'developer', time: { created: 1, updated: 3, archived: 4 } }],
+    };
+  };
+  const r = await collect(read, '/here', roles, changes);
+  assert.equal(r.sessions.length, 1);
+  assert.equal(r.sessions[0].state, 'Archived');
+});

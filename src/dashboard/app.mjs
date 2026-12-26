@@ -9,6 +9,7 @@ import {
   workIndex,
   workHistory,
   historyPage,
+  roleNames,
 } from './metrics.mjs';
 
 const $ = (id) => document.getElementById(id),
@@ -127,12 +128,7 @@ const status = (c) =>
 const change = (c, tab = 'summary') =>
   line(`change/${c.id}/${tab}`, title(c.id), c.track ? title(c.track) : 'Outside roadmaps', status(c));
 const rootOptions = () => data.roots.map((r) => [r.key, r.label]);
-const roleList = () =>
-  values([
-    ...cards().flatMap((c) => c.entries.map((e) => e.agent)),
-    ...data.runs.map((r) => r.agent),
-    ...sessions().map((s) => s.role),
-  ]);
+const roleList = () => values(roleNames(data.runs, sessions(), ['human']));
 const threadRow = (t) =>
   line(
     `thread/${t.key}`,

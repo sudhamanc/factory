@@ -31,18 +31,17 @@ export function summarize(rows, active, roles, changes) {
     ];
     const model = s.model;
     const { created, updated, busy, idle } = s.time;
-    const state =
-      active === null
+    const state = s.time.archived
+      ? 'Archived'
+      : active === null
         ? 'Unknown'
         : active[s.id]?.type === 'running'
           ? 'Running'
-          : s.time.archived
-            ? 'Archived'
-            : s.outcome === 'failed'
-              ? 'Failed'
-              : s.outcome === 'interrupted'
-                ? 'Interrupted'
-                : 'Idle';
+          : s.outcome === 'failed'
+            ? 'Failed'
+            : s.outcome === 'interrupted'
+              ? 'Interrupted'
+              : 'Idle';
     results.push({
       key: hash(s.id),
       role: identifier(s.agent) ? s.agent : 'unassigned',
