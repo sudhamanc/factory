@@ -14,7 +14,7 @@ import { parkedChanges } from './park.mjs';
 import { recordPath } from './records.mjs';
 import { sync } from './setup.mjs';
 
-const USAGE = 'Usage: feature start <change> [--path <dir>] [--no-open]';
+const USAGE = 'Usage: feature start <change> [--path <dir>] [--session <id>] [--no-open]';
 const git = (root, ...args) =>
   execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
 
@@ -78,11 +78,28 @@ const PROMPT = (change) =>
   `You are the director of the feature session for ${change}. Follow "Feature session" in your instructions. ` +
   'Start at the first stage whose gate is not met, or at Stage 2 for a new feature.';
 
+/** Director sessions already in this checkout, including any opened without `feature start`. */
+export const directors = (sessions, checkout) =>
+  (sessions || []).filter((s) => s.agent === 'factory' && !s.parentID && s.location?.directory === checkout).map((s) => s.id);
+export const sessionList = (checkout) => '/api/session?limit=100&directory=' + encodeURIComponent(checkout);
+
 /** Start the feature's director without a terminal, reusing its session so one feature never gets two. */
 export function startDirector(root, { change, checkout, session }, run = spawnSync) {
   const config = loadConfig(checkout);
   const call = (...args) => run('opencode', args, { cwd: checkout, encoding: 'utf8', timeout: 60000 });
-  const known = session && call('api', 'get', '/api/session/' + session).status === 0;
+  let known = session && call('api', 'get', '/api/session/' + session).status === 0;
+  if (!known) {
+    // A second director would repeat work, so adopt one that is already here.
+    const listed = call('api', 'get', sessionList(checkout));
+    const found = listed.status === 0 ? directors(JSON.parse(listed.stdout).data, checkout) : [];
+    if (found.length > 1)
+      throw Error(`${change} has several director sessions: ${found.join(', ')}. Choose one with \`feature start ${change} --session <id>\``);
+    if (found.length) {
+      [session] = found;
+      known = true;
+      writeLink(checkout, config, { root, session });
+    }
+  }
   if (!known) {
     // Create the session and send its first message through the server. A new
     // terminal can submit --prompt before the project's agents have loaded,
@@ -117,12 +134,17 @@ export function main([op, change, ...args]) {
   while (args.length) {
     const key = args.shift();
     if (key === '--no-open') options.noOpen = true;
+    else if (key === '--session' && /^ses_\w+$/.test(args[0])) options.session = args.shift();
     else if (key === '--path' && args[0] && !args[0].startsWith('-')) options.path = args.shift();
     else throw Error(USAGE);
   }
   if (op !== 'start' || !change) throw Error(USAGE);
   const { root, config } = project();
   const feature = prepareFeature(root, config, change, options);
+  if (options.session) {
+    feature.session = options.session;
+    writeLink(feature.checkout, loadConfig(feature.checkout), { root, session: options.session });
+  }
   console.log(`${feature.created ? 'Created' : 'Using'} ${feature.checkout} on ${feature.branch}`);
   if (options.noOpen || !process.stdin.isTTY || !process.stdout.isTTY) {
     console.log(`Open its director from a terminal: software-factory feature start ${change}`);

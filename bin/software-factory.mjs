@@ -27,7 +27,7 @@ Daily use
                        Show stalled features and resume idle directors
   park <change> [--reason <text>] | park --resume <change> | park --list
                        Set an old change aside so it stops blocking claims
-  feature start <change> [--path <dir>] [--no-open]
+  feature start <change> [--path <dir>] [--session <id>] [--no-open]
                        Create a reserved feature's worktree and open its own director
   assign <change> <stage> <agent> [ids] [--files <a,b>]
                        Check and register one dispatch and print its handoff block

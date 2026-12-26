@@ -107,13 +107,17 @@ In a feature checkout, `assign`, `handoff`, `gate` and `diagnose` use the coordi
 |---|---|
 | `working` | The director or one of its agents is running. Its agent slots are renewed, so `gate watch` is not needed. |
 | `needs approval`, `needs an answer` | A prompt is open in that session. The table shows the command. |
+| `long command` | One command has run for over 20 minutes. It may hang or only be slow, so nothing is stopped. |
+| `not linked` | The checkout was not opened with `feature start`, so its runs are missing from the coordinator. |
 | `held`, `blocked` | You paused a run, or the last report is BLOCKED. |
 | `waiting` | Idle until an agent slot is free. |
 | `resumed` | The director had stopped with work left and was prompted again. |
 | `needs you` | Three prompts in a row led to no new record. Open the session. |
 | `merged` | The archived change is on the integration branch. Mark the row `done` and release it. |
 
-It never answers a prompt for you. After releasing merged features, run `launch` again to claim the next ones.
+It never answers a prompt for you, and it never prompts a director that is parked, held, blocked or waiting for a person.
+
+`supervise`, `launch` and `feature start` adopt a director session that already runs in the feature's checkout. With several, choose one with `feature start <change> --session <id>`. To move running features to a new Factory version, let their agents finish, run `software-factory feature start <change> --no-open` for each one, then start `supervise`. OpenCode applies the refreshed permissions and prompts to open sessions. After releasing merged features, run `launch` again to claim the next ones.
 
 ### Parking old changes
 

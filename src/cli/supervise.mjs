@@ -11,14 +11,17 @@ import { readLink, worktrees } from '../coordinator.mjs';
 import { gate, working } from '../dashboard/control.mjs';
 import { parseLog } from '../dashboard/state.mjs';
 import { reservations } from './dispatch.mjs';
+import { directors, sessionList } from './feature.mjs';
 import { parkedChanges } from './park.mjs';
 import { recordPath } from './records.mjs';
 
 const exec = promisify(execFile);
 const USAGE = 'Usage: supervise [--once [--json]] [--interval <seconds>]';
 const NUDGES = 3;
+// Longer than one `gate watch`. A slow test suite can also take this long, so it is only shown.
+const LONG = 20 * 60000;
 // These states wait for a person, so they ring the terminal bell once.
-const ATTENTION = new Set(['needs approval', 'needs an answer', 'held', 'blocked', 'needs you', 'not started']);
+const ATTENTION = new Set(['needs approval', 'needs an answer', 'held', 'blocked', 'needs you', 'not started', 'not linked', 'long command']);
 
 /** One request to the OpenCode background server. Throws when it is unreachable or refuses. */
 export async function opencode(method, path, body) {
@@ -55,11 +58,16 @@ function logFile(checkout, paths, id) {
 export function classify(f) {
   if (f.parked) return { state: 'parked' };
   if (f.merged) return { state: 'merged', detail: 'mark it done and release it in the coordinator' };
+  if (f.checkout && !f.linked)
+    return { state: 'not linked', detail: `it keeps its own run ledger. Once its agents finish, run \`feature start ${f.id}\`` };
+  if (f.choices) return { state: 'needs you', detail: `several directors: ${f.choices.join(', ')}. Choose one with \`feature start ${f.id} --session <id>\`` };
   if (!f.session) return { state: 'not started', detail: `run \`feature start ${f.id}\`` };
   if (f.approvals.length)
     return { state: 'needs approval', detail: f.approvals.map((p) => `${p.action}: ${(p.resources || []).join(' && ')}`).join('; ') };
   if (f.questions) return { state: 'needs an answer', detail: 'open the session to answer its question' };
   if (f.held) return { state: 'held', detail: `paused run ${f.held}` };
+  if ((f.active || f.agents) && f.long)
+    return { state: 'long command', detail: `${f.long.minutes} min: ${f.long.command}. Open the session and stop it if it hangs` };
   if (f.active || f.agents) return { state: 'working', detail: f.agents ? `${f.agents} agent${f.agents > 1 ? 's' : ''}` : 'director' };
   if (f.logStatus === 'BLOCKED') return { state: 'blocked', detail: 'its last report asks for a decision' };
   return { state: 'idle' };
@@ -88,7 +96,14 @@ export async function observe(root, config, api = opencode) {
       const open = own.filter((r) => r.state === 'running');
       const f = { id, checkout, parked: parked.has(id), approvals: [], runs: open.map((r) => r.run) };
       if (checkout && !f.parked) {
-        f.session = readLink(checkout, loadConfig(checkout))?.session;
+        const link = readLink(checkout, loadConfig(checkout));
+        f.linked = Boolean(link);
+        f.session = link?.session;
+        if (link && !f.session) {
+          const found = directors(await api('get', sessionList(checkout)), checkout);
+          if (found.length > 1) f.choices = found;
+          else [f.session] = found;
+        }
         const { archived, file } = logFile(checkout, paths, id);
         f.merged = archived && (await merged(root, paths, id));
         const log = existsSync(file) ? readFileSync(file, 'utf8') : '';
@@ -103,11 +118,15 @@ export async function observe(root, config, api = opencode) {
         f.questions = ((await api('get', '/api/form' + at)) || []).length;
         f.active = running.includes(f.session);
         f.agents = children.get(f.session) || 0;
+        const shells = (await api('get', '/api/shell' + at)) || [];
+        const slow = shells.filter((s) => s.status === 'running' && !/ gate watch /.test(s.command) && Date.now() - s.time.started > LONG)
+          .sort((a, b) => a.time.started - b.time.started)[0];
+        if (slow) f.long = { command: slow.command.replace(/\s+/g, ' ').slice(0, 100), minutes: Math.floor((Date.now() - slow.time.started) / 60000) };
       }
       Object.assign(f, classify(f));
       // Replaces `gate watch` while this runs. A run is renewed only when every
       // open run of the feature still has a live agent.
-      if (f.state === 'working' && open.length && f.agents >= open.length) for (const r of open) ledger.signal(r.run, 'heartbeat');
+      if (['working', 'long command'].includes(f.state) && open.length && f.agents >= open.length) for (const r of open) ledger.signal(r.run, 'heartbeat');
       list.push(f);
     }
     return { features: list, free };
@@ -117,10 +136,10 @@ export async function observe(root, config, api = opencode) {
 }
 
 const RESUME = (f) =>
-  `Continue ${f.id}. You ended your turn with work left and no agent running. Follow "Resuming" and "Feature session" in your instructions, ` +
+  `Continue ${f.id}. You ended your turn with work left and no agent running. First process any agent result you have not recorded. Then follow "Resuming" and "Feature session" in your instructions, ` +
   'and start at the first stage whose gate is not met.' +
   (f.runs.length ? ` These runs have no live agent: ${f.runs.join(', ')}. Reconcile each with \`gate checkpoint\` before a new assignment.` : '') +
-  ' If only the human can unblock this, ask with the question tool.';
+  ' If only the human can unblock this, ask with the question tool. Never pass a hold, a requested checkpoint or an open question on your own.';
 
 /** Choose which idle directors to resume. `memory` persists between rounds. */
 export function plan({ features, free }, memory) {

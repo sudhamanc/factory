@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { init } from '../src/cli/setup.mjs';
 import { dispatch } from '../src/cli/dispatch.mjs';
-import { openFeature, prepareFeature } from '../src/cli/feature.mjs';
+import { openFeature, prepareFeature, startDirector } from '../src/cli/feature.mjs';
 import { launch } from '../src/cli/launch.mjs';
 import { park, parkedList, resume } from '../src/cli/park.mjs';
 import { classify, observe, plan, supervise } from '../src/cli/supervise.mjs';
@@ -99,14 +99,15 @@ test('opening a feature creates one director session and later reopens it', (t) 
   const opencode = (known) => (bin, args) => {
     calls.push(args);
     if (args[0] !== 'api') return { status: 0 };
+    if (args[2].startsWith('/api/session?')) return { status: 0, stdout: '{"data":[]}' };
     return args[1] === 'get' ? { status: known ? 0 : 1 } : { status: 0, stdout: '{"data":{"id":"ses_abc"}}' };
   };
   const first = prepareFeature(root, config, change);
   assert.equal(openFeature(root, first, opencode(false)).resumed, false);
-  assert.deepEqual(JSON.parse(calls[0].at(-1)), { agent: 'factory', title: 'add-slugs: feature director', location: { directory: first.checkout } });
-  assert.equal(calls[1][2], '/api/session/ses_abc/prompt');
-  assert.match(JSON.parse(calls[1].at(-1)).text, /feature session for add-slugs/);
-  assert.deepEqual(calls[2], [first.checkout, '--session', 'ses_abc']);
+  assert.deepEqual(JSON.parse(calls[1].at(-1)), { agent: 'factory', title: 'add-slugs: feature director', location: { directory: first.checkout } });
+  assert.equal(calls[2][2], '/api/session/ses_abc/prompt');
+  assert.match(JSON.parse(calls[2].at(-1)).text, /feature session for add-slugs/);
+  assert.deepEqual(calls[3], [first.checkout, '--session', 'ses_abc']);
 
   calls.length = 0;
   const again = prepareFeature(root, config, change);
@@ -118,7 +119,7 @@ test('opening a feature creates one director session and later reopens it', (t) 
 
 const server = () => {
   let next = 0;
-  return (bin, args) => (args[1] === 'get' ? { status: 1 } : { status: 0, stdout: `{"data":{"id":"ses_${++next}"}}` });
+  return (bin, args) => (args[2].startsWith('/api/session?') ? { status: 0, stdout: '{"data":[]}' } : args[1] === 'get' ? { status: 1 } : { status: 0, stdout: `{"data":{"id":"ses_${++next}"}}` });
 };
 
 test('launch starts every ready feature once, and only from a committed, valid roadmap', (t) => {
@@ -135,6 +136,38 @@ test('launch starts every ready feature once, and only from a committed, valid r
   assert.deepEqual(go().started, [change, 'add-words']);
   write('docs/roadmap/launch.md', readFileSync(join(root, 'docs/roadmap/launch.md'), 'utf8').replace('| lib |', '| - |'));
   assert.throws(go, /add-words: No Writes/);
+});
+
+test('a director opened without feature start is adopted instead of duplicated', async (t) => {
+  const { root, commit, config } = setup(t);
+  commit();
+  dispatch(root, config, 'launch', { claim: true, limit: 1 });
+  const feature = prepareFeature(root, config, change);
+  const session = (id, fields) => ({ id, agent: 'factory', location: { directory: feature.checkout }, ...fields });
+  const raw = [session('ses_raw'), session('ses_child', { parentID: 'ses_raw' }), session('ses_build', { agent: 'build' }), session('ses_main', { location: { directory: root } })];
+  const shell = { status: 'running', command: 'npm test', time: { started: Date.now() - 25 * 60000 } };
+  let sessions = raw, active = {};
+  const api = async (method, path) =>
+    path.startsWith('/api/session?') ? sessions : path === '/api/session/active' ? active : path.startsWith('/api/shell') ? [shell] : path.startsWith('/api/session/') ? {} : [];
+  const state = async () => (await observe(root, config, api)).features[0];
+  assert.equal((await state()).state, 'idle');
+  active = { ses_raw: {} };
+  assert.match((await state()).detail, /25 min: npm test/);
+  shell.command = 'software-factory gate watch x';
+  assert.equal((await state()).state, 'working');
+  sessions = [...raw, session('ses_other')];
+  assert.match((await state()).detail, /ses_raw, ses_other/);
+
+  const run = (bin, args) => {
+    assert.notEqual(args[1], 'post');
+    return args[2].startsWith('/api/session?') ? { status: 0, stdout: JSON.stringify({ data: sessions }) } : { status: 1 };
+  };
+  assert.throws(() => startDirector(root, feature, run), /several director sessions/);
+  sessions = raw;
+  assert.deepEqual(startDirector(root, feature, run), { session: 'ses_raw', resumed: true });
+  assert.equal(readLink(feature.checkout, config).session, 'ses_raw');
+  rmSync(join(feature.checkout, config.paths.state, 'coordinator.json'));
+  assert.equal((await state()).state, 'not linked');
 });
 
 test('parking needs idle agents, and resuming refuses files that are now in use', (t) => {
@@ -209,7 +242,7 @@ test('resuming respects free agent slots, stops without progress and leaves bloc
   for (let i = 0; i < 6; i++) round(8);
   assert.deepEqual(round(8), [[], ['needs you', 'needs you']]);
   assert.deepEqual(round(8, 'b')[1], ['resumed', 'resumed']);
-  const base = { id: 'x', session: 's', approvals: [], questions: 0, active: false, agents: 0 };
+  const base = { id: 'x', linked: true, session: 's', approvals: [], questions: 0, active: false, agents: 0 };
   assert.equal(classify({ ...base, logStatus: 'BLOCKED' }).state, 'blocked');
   assert.equal(classify({ ...base, questions: 1, active: true }).state, 'needs an answer');
   assert.equal(classify({ ...base, session: undefined }).state, 'not started');
