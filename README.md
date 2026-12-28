@@ -36,9 +36,64 @@ flowchart TD
     class dashboard,diagnose monitor
 ```
 
-[See the architecture](#architecture) · [Set up the Factory](#1-install-the-tools) · [Meet the agents](#agent-collaboration) · [Define a role](#how-agents-are-defined) · [Follow a task](#how-a-task-changes-hands) · [Engineering practices](#engineering-practices) · [Diagnose a run](#diagnose-a-run)
+[Follow the workflow](#agent-workflow) · [See the architecture](#architecture) · [Set up the Factory](#1-install-the-tools) · [Meet the agents](#agent-collaboration) · [Define a role](#how-agents-are-defined) · [Follow a task](#how-a-task-changes-hands) · [Engineering practices](#engineering-practices) · [Diagnose a run](#diagnose-a-run)
 
 **Start with two separate folders.** The Factory source supplies the CLI and agent templates. The target project owns its code, instructions, configuration and delivery records. Install the CLI once, then repeat steps 2–5 for each project.
+
+## Agent workflow
+
+This is the path from your requirement to merged code. **Yellow boxes marked YOU are the points where a human is needed.** A dashed border means the stop is optional. Agents do everything else. After each step the agent reports to the director, which checks the report and hands the work to the next agent.
+
+```mermaid
+flowchart TD
+    accTitle: Agent handoff workflow and human stops
+    accDescr: You give a requirement. The analyst splits it into features and you launch them. For each feature the analyst writes a spec, the validator checks it, the architect and designer design it, the planner writes tasks, you optionally approve the plan, developers build, the writer documents, the tester tests, and two reviewers review. Failures return to the owner until the fix limit, when you decide. You optionally approve the merge, then the director merges. If features remain, you launch again.
+    begin(["START"]) --> ask[/"<b>YOU</b><br/>Write the requirement, run /factory"/]
+    ask --> scope["<b>Analyst</b><br/>Split it into features"]
+    scope --> launch[/"<b>YOU</b><br/>Run software-factory launch"/]
+    launch -->|"for each ready feature"| spec["<b>Analyst</b><br/>Write the spec"]
+    spec --> valid{"<b>Validator</b><br/>Does it match<br/>your intent?"}
+    valid -->|No| spec
+    valid -->|Yes| design["<b>Architect, designer, security</b><br/>Design it and check for threats"]
+    design --> plan["<b>Planner</b><br/>Write tasks with owners and files"]
+    plan --> approve[/"<b>YOU · optional</b><br/>Approve the plan"/]
+    approve --> build["<b>Developers</b><br/>Build test-first"]
+    build --> docs["<b>Writer</b><br/>Update the docs"]
+    docs --> test{"<b>Tester</b><br/>Do tests pass?"}
+    test -->|Yes| review{"<b>Code and security<br/>reviewers</b><br/>Both approve?"}
+    test -->|No| limit{"<b>Director</b><br/>Fix rounds left?"}
+    review -->|No| limit
+    limit -->|Yes| fix["<b>Owner</b><br/>Fix the root cause"]
+    limit -->|No| decide[/"<b>YOU</b><br/>Decide how to proceed"/]
+    decide --> fix
+    fix -->|retest| test
+    review -->|Yes| merge[/"<b>YOU · optional</b><br/>Approve commit and merge"/]
+    merge --> integrate["<b>Director</b><br/>Archive and merge"]
+    integrate --> more{"<b>Director</b><br/>Features left?"}
+    more -->|Yes| launch
+    more -->|No| done(["END · final report"])
+
+    classDef human fill:#FDE047,stroke:#A16207,color:#422006,stroke-width:3px
+    classDef optional fill:#FEF9C3,stroke:#A16207,color:#422006,stroke-width:2px,stroke-dasharray:6 4
+    classDef agent fill:#DBEAFE,stroke:#2563EB,color:#172554
+    classDef gate fill:#E0E7FF,stroke:#6366F1,color:#1E1B4B
+    classDef terminal fill:#334155,stroke:#0F172A,color:#FFFFFF
+    class ask,launch,decide human
+    class approve,merge optional
+    class scope,spec,design,plan,build,docs,fix,integrate agent
+    class valid,test,review,limit,more gate
+    class begin,done terminal
+```
+
+| Where you are needed | When it applies |
+|---|---|
+| Write the requirement | Always. [`/factory-intake`](#requirements-intake) can interview you and draft it, and you then confirm the document. |
+| Run `software-factory launch` | Always in a Git project, and again when merged work unblocks more features. Without Git, the director works on one feature at a time and skips this step. |
+| Answer a blocking question | Whenever any agent is blocked or a [fix limit](docs/configuration.md#other-settings) is reached. Work resumes from the same step with your answer. |
+| Accept a spec the validator refused | Only if you disagree with the validator. Run [`software-factory validation accept <id>`](docs/how-it-works.md#accepting-a-spec-yourself) in your terminal, or let the analyst correct the spec. |
+| Approve the plan | Only with `--checkpoint plan`. |
+| Approve commits, pushes and merges | Only when [`autoApprove`](docs/configuration.md#automatic-approval) is `false`. It is `true` by default. Commands you add to [`approvals`](docs/configuration.md#approvals-and-denials), such as `npm publish *`, always ask. |
+| Approve a deployment or teardown | Only if you enable [deployment](docs/configuration.md#deployment-policy), which is off by default. Teardown always asks. Deployment asks when `autoApprove` is `false`. |
 
 ## Architecture
 
