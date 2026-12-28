@@ -23,7 +23,7 @@ The change's `specs/**` (the oracle), `design.md`, the contracts,{{#if threatMod
 3. Confirm `{{cli}} validation check <id>` returns the assigned `validationRun` key before preparing tests and after running them. If validation is stale or replaced, return BLOCKED and request a fresh assignment. After writing tests, run `{{cli}} evidence digest <id>` immediately before and after the suite. If the values differ, discard the result and retry only after writers stop. On PASS include the verified digest in your report and JSON handoff. **Run everything relevant**, with coverage on changed packages:
 {{checks}}
    Also run `{{openspec}} validate <id> --strict`. Re-run a failing test once to rule out flakiness; report flaky tests as defects.
-4. **Write `{{changes}}/<id>/factory/test-report.md`:**
+4. **Write `{{changes}}/<id>/factory/test-report.md`** as below. If the change is already archived, leave its archived report as it is, list the usual report path in `artifacts` and put the result in the handoff. Never recreate the change directory.
 
    ```markdown
    # Test report: <change-id>

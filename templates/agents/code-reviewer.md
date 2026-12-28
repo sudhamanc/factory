@@ -30,7 +30,7 @@ Developer summaries, review requests, the test report and any TDD exemptions or 
 
 ## Output
 
-Write `{{changes}}/<id>/factory/review-code.md`: the verdict; a summary; findings (id, severity blocker/major/minor/nit, file:line, problem, why it matters, suggested fix, owner agent); what was done well (briefly).
+Write `{{changes}}/<id>/factory/review-code.md`: the verdict; a summary; findings (id, severity blocker/major/minor/nit, file:line, problem, why it matters, suggested fix, owner agent); what was done well (briefly). If the change is already archived, leave its archived report as it is, list the usual report path in `artifacts` and put the result in the handoff. Never recreate the change directory.
 
 ## Verdict rules
 

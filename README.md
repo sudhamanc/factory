@@ -443,13 +443,13 @@ software-factory validation digest add-slugs README.md
 software-factory validation check add-slugs
 ```
 
-The digest command only reads inputs. The independent validator's accepted handoff creates the receipt. A changed proposal, scenario or source document blocks build dispatch. Revalidation requires new test and review receipts. When upgrading, follow the [upgrade steps](docs/getting-started.md#upgrading). Archived records stay intact.
+The digest command only reads inputs. The independent validator's accepted handoff creates the receipt. A changed proposal, scenario or source document blocks build dispatch. If you accept a spec the validator refused, run `software-factory validation accept <id>` [yourself](docs/how-it-works.md#accepting-a-spec-yourself). Either decision requires new test and review receipts. When upgrading, follow the [upgrade steps](docs/getting-started.md#upgrading). Archived records stay intact.
 
 ### Feature permissions and review evidence
 
 `software-factory launch` and `software-factory feature start <id>` render the feature's permissions in its own checkout and start its director there. Each reviewer can edit its own report for that change. Shared board threads carry the recipient run ID so two sessions of the same role can work independently.
 
-The test engineer checks the assigned validation receipt (`validationRun`) before preparing tests and after running them. If the spec is revalidated during testing, the director must start a fresh test run. Both reviewers reference that test receipt (`testRun`) and the same implementation digest. Run `software-factory evidence check <id>` in the feature checkout to verify the recorded results against the current files. A source change requires fresh tests and both reviews. If the checkout or its ignored evidence ledger is lost, repeat verification.
+The test engineer checks the assigned validation receipt (`validationRun`) before preparing tests and after running them. If the spec is revalidated during testing, the director must start a fresh test run. Both reviewers reference that test receipt (`testRun`) and the same implementation digest. Run `software-factory evidence check <id>` in the feature checkout to verify the recorded results against the current files. A change to the feature requires fresh tests and both reviews. After merging other work, tests always run again, and reviews only if the merge [touched the feature's files](docs/how-it-works.md#after-a-merge). If the checkout or its ignored evidence ledger is lost, repeat verification.
 
 Before staging a feature, the director runs `software-factory sync` followed by `software-factory sync --check` to restore the shared agent files. Keep feature-specific permissions and `.factory/state/` out of commits. See the [agent review](docs/agent-review.md) for the controls and their regression tests.
 
@@ -651,6 +651,7 @@ npm run eval -- --runs 3 --model anthropic/claude-sonnet-5-5 --out eval-results
 | `Standards missing in <worktree>` | The feature branch lacks a required file or skill. Commit it in the coordinator, bring it into the feature branch and run the command again. |
 | `Fix the roadmap before claiming` | Correct each row it names. Run `software-factory dispatch <roadmap> --check` to confirm. |
 | `Agent limit reached` | Wait for a running agent to report, or raise [`parallel.agents`](docs/configuration.md#parallel-work). |
+| `Project rules ask for deployments, but stages.deploy is off` | A warning. Turn on [deployment](docs/configuration.md#deployment-policy) or change the quoted rule. Ignore it if the rule was misread. |
 | Dashboard port is occupied | Run `software-factory dashboard --port 4712` and open [localhost:4712](http://localhost:4712). |
 | `Project standards missing: Practice skills` | Run `software-factory sync` to render the bundled skills, or set `"practices": false`. |
 | `Build PASS requires TDD evidence for every assigned ID` | Ask the specialist for the `tdd` entries or a justified exemption. Older sessions predate the rule: restart OpenCode after `sync`. |

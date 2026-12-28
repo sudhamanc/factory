@@ -8,9 +8,11 @@ src/config.mjs             config defaults (practices, evidence), loading, valid
 src/render.mjs             template engine, permission rendering and bundled skills
 src/diagnose.mjs           read-only run diagnosis with cited records
 src/intake.mjs             human confirmation receipts for requirements documents
-src/dispatch.mjs           roadmap parsing, reservations, plan checks and build batches
-src/evidence.mjs           test and review receipts bound to an implementation digest
-src/spec-validation.mjs    independent spec validation decisions
+src/roadmaps.mjs           roadmap files and their feature rows
+src/dispatch.mjs           reservations, plan checks and build batches
+src/evidence.mjs           test receipts bound to the whole checkout, review receipts to the feature's files
+src/spec-validation.mjs    independent spec validation decisions and a person's acceptance
+src/rules.mjs              project rules that contradict the deployment setting, for doctor
 src/standards.mjs          offline readiness check
 src/lessons.mjs            review lessons and their provenance
 src/identity.mjs           change, run and agent identifiers

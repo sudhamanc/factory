@@ -34,7 +34,9 @@ Daily use
   handoff <run-uuid>               Validate one JSON report from stdin in the coordinator
     [--record [--decision <text>]]   and log it, tick its tasks, post its status and complete the run
   validation digest <change> <source.md>  Hash proposal, scenarios and independent source
-  validation check <change>        Require a current independent spec review
+  validation check <change>        Require a current independent spec review or your acceptance
+  validation accept <change> [--reason <text>]
+                       Accept the current spec without a validator PASS (run it yourself; agents are denied)
   evidence digest|check <change>   Hash the feature checkout or verify test and review evidence
   lessons save                     Record a shadow lesson from JSON on stdin after a confirmed review
   lessons list [--role <id>] [--change <id>]  Inspect lessons in the coordinator
@@ -137,8 +139,8 @@ Next steps
     case 'doctor': {
       const { doctor } = await import('../src/cli/setup.mjs');
       const results = doctor(process.cwd());
-      for (const c of results) console.log(`${c.pass ? '✔' : '✖'} ${c.name}${c.detail ? `  · ${c.detail}` : ''}`);
-      const required = results.filter((c) => !c.name.includes('(optional)'));
+      for (const c of results) console.log(`${c.pass ? '✔' : c.warn ? '⚠' : '✖'} ${c.name}${c.detail ? `  · ${c.detail}` : ''}`);
+      const required = results.filter((c) => !c.warn && !c.name.includes('(optional)'));
       if (required.some((c) => !c.pass)) process.exitCode = 1;
       return;
     }

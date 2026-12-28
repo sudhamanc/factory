@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { CONFIG_FILE, DEFAULTS, VERSION, PACKAGE_ROOT, loadConfig, project } from '../config.mjs';
 import { GENERATED, isGenerated, render } from '../render.mjs';
+import { deployRules } from '../rules.mjs';
 import { seedStandards, standards } from '../standards.mjs';
 
 const OUTPUT = '.opencode';
@@ -237,6 +238,14 @@ export function doctor(start) {
     .find(existsSync);
   const defaultAgent = opencodeConfig && /"default_agent"\s*:\s*"factory"/.test(readFileSync(opencodeConfig, 'utf8'));
   ok('factory is the default agent (optional)', !!defaultAgent, 'add "default_agent": "factory" to opencode.jsonc');
+  // Free text can be misread, so this only warns.
+  const required = config.stages.deploy ? [] : deployRules(root, config);
+  if (required.length)
+    checks.push({
+      name: 'Project rules ask for deployments, but stages.deploy is off', pass: false, warn: true,
+      detail: required.slice(0, 3).map((r) => `${r.file}:${r.line} "${r.text}"`).join('; ') + (required.length > 3 ? ` and ${required.length - 3} more` : '') +
+        '. No agent will deploy: turn on stages.deploy with a deployment policy in .factory/config.json, or change the rule',
+    });
   if (config.telemetry.langfuse.enabled)
     ok('Langfuse tracing enabled', true, '', 'verify with `software-factory telemetry check`');
   return checks;

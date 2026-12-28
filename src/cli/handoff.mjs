@@ -1,13 +1,15 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { validRun } from '../identity.mjs';
 import { project, roleIds } from '../config.mjs';
 import { coordinator, worktrees } from '../coordinator.mjs';
 import { gate } from '../dashboard/control.mjs';
 import { validateTasks } from '../dispatch.mjs';
 import { checkChange, implementationDigest, recordResult, reports, requireEvidence } from '../evidence.mjs';
-import { recordValidation, requireValidation, validationInputs } from '../spec-validation.mjs';
-import { roadmaps } from './dispatch.mjs';
+import { acceptSpec, recordValidation, requireValidation, validationInputs } from '../spec-validation.mjs';
+import { roadmaps } from '../roadmaps.mjs';
+import { recordEntry } from './log.mjs';
 import { recordPath } from './records.mjs';
 import { requirementsDir } from '../intake.mjs';
 
@@ -226,9 +228,47 @@ export async function main([run, ...args]) {
   if (result.incomplete) process.exitCode = 1;
 }
 
-export function validation([op, change, source, ...extra]) {
+/**
+ * A person accepts the current spec. Agents are denied this command, and it
+ * needs a terminal and a typed answer, so an agent's shell cannot complete it.
+ */
+export async function acceptValidation(args, { input = process.stdin, output = process.stdout, start = undefined } = {}) {
+  const at = args.indexOf('--reason');
+  const reason = at < 0 ? undefined : args[at + 1];
+  const [change, ...extra] = at < 0 ? args : args.toSpliced(at, 2);
+  if (!change || change === 'intake' || extra.length || (at >= 0 && !line(reason)))
+    throw Error('Usage: validation accept <change> [--reason "<text>"]');
+  checkChange(change);
+  if (!input.isTTY || !output.isTTY) throw Error('Only a person can accept a spec. Run this yourself in a terminal');
+  const { root, config } = coordinator(start);
+  const checkout = featureCheckout(root, change);
+  let current;
+  try {
+    current = requireValidation(checkout, config, change);
+  } catch {
+    /* nothing valid yet, which is why a person is here */
+  }
+  if (current) return output.write(`${change} already has a current ${current.accepted ? 'acceptance' : 'validation'}. Nothing to do.\n`);
+  output.write(`You are accepting the current proposal and scenarios of ${change} without the validator's PASS.\n` +
+    `Read them first: ${posix.join(checkout, config.paths.changes, change)}\nAny later edit to them cancels this.\n`);
+  const prompt = createInterface({ input, output });
+  try {
+    if ((await prompt.question(`Type ${change} to accept: `)).trim() !== change) throw Error('Not accepted. Nothing was recorded');
+  } finally {
+    prompt.close();
+  }
+  const receipt = acceptSpec(checkout, config, change);
+  recordEntry(checkout, config, {
+    change, stage: 'validate-spec', agent: 'human', status: 'PASS',
+    summary: 'A person accepted the current spec without a validator PASS.', decision: reason,
+  });
+  output.write(`Accepted ${change} (${receipt.key}). Its director can continue.\n`);
+}
+
+export async function validation([op, change, source, ...extra]) {
+  if (op === 'accept') return acceptValidation([change, source, ...extra].filter((arg) => arg !== undefined));
   if (extra.length || !change || !(op === 'digest' && source || op === 'check' && source === undefined))
-    throw Error('Usage: validation digest <change> <source.md> or validation check <change>');
+    throw Error('Usage: validation digest <change> <source.md> | check <change> | accept <change> [--reason "<text>"]');
   const { root, config } = project();
   const result = op === 'digest'
     ? validationInputs(root, config, change, source)

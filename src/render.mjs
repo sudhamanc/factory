@@ -205,6 +205,10 @@ export function permissions(role, config, writes, change) {
       for (const action of ['feature', 'launch', 'supervise']) rules.push(rule('shell', cli + ' ' + action + ' *', 'deny'));
     }
   }
+  // Only a person accepts a spec. The command also needs a terminal. The leading
+  // wildcard covers a path, `npx` or a variable before the name.
+  for (const cli of new Set(['software-factory', config.cli, 'software-factory.mjs']))
+    rules.push(rule('shell', '*' + cli + ' validation accept*', 'deny'));
   for (const cmd of guarded) rules.push(rule('shell', cmd, role !== 'factory' ? 'deny' : config.autoApprove ? 'allow' : 'ask'));
   if (config.autoApprove) for (const cmd of [...DELETIONS, ...BYPASSES]) rules.push(rule('shell', cmd, 'deny'));
   for (const d of config.deny) rules.push(rule('shell', d, 'deny'));

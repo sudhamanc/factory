@@ -7,7 +7,8 @@ import { coordinator } from '../coordinator.mjs';
 import { gate, working } from '../dashboard/control.mjs';
 import { resumeConflicts } from '../dispatch.mjs';
 import { validChange } from '../identity.mjs';
-import { changeSets, reservations, roadmaps } from './dispatch.mjs';
+import { roadmaps } from '../roadmaps.mjs';
+import { changeSets, reservations } from './dispatch.mjs';
 import { recordPath, transaction } from './records.mjs';
 
 const USAGE = 'Usage: park <change> [--reason <text>] | park --resume <change> | park --list';

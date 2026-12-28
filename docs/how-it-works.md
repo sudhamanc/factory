@@ -15,7 +15,7 @@ flowchart LR
 |---|---|---|---|
 | Scope | product-analyst | one row per feature in `docs/roadmap/` | PASS |
 | Requirements | product-analyst | `proposal.md`, `specs/**` | `openspec validate --strict` |
-| `validate-spec` | spec-validator | Counterexample and five evidence checks | Independent PASS on the current proposal, scenarios and source |
+| `validate-spec` | spec-validator | Counterexample and five evidence checks | Independent PASS on the current proposal, scenarios and source, or [your acceptance](#accepting-a-spec-yourself) |
 | HLD | solution-architect | `design.md` › High-level design, ADRs | PASS |
 | LLD | technical-designer | `design.md` › Detailed design, contracts | contracts exist |
 | Threat model* | security-reviewer | `factory/threat-model.md` | PASS (≤ 2 cycles) |
@@ -85,7 +85,7 @@ The product analyst splits the requirement into demoable features before design.
 2. After the standards gate, `software-factory dispatch launch --claim --limit 4` reserves independent features in one SQLite transaction. It refuses a roadmap that fails the check. Limits are 1–16, default [`parallel.features`](configuration.md#parallel-work). Only the new ready set may start. Active features and existing reservations consume slots, except features waiting for a person or a merge (`blocked`, `review`, `integrating`), which keep only their files. Missing archive evidence, dependency cycles, path overlaps and shared capabilities prevent unsafe dispatch. `assign` separately limits running agents across all features to `parallel.agents`.
 3. Commit the plan and project standards, then run `software-factory launch launch`. It claims the ready features up to the limit (`--limit`, default `parallel.features`), starts each director and [supervises them](#supervising-features). `--no-watch` skips the supervision. Features you claimed earlier are started too, so you can run it again after an interruption. To open a single feature, use [`feature start`](#feature-sessions). Keep reservations and roadmap edits in the coordinator.
 4. In the feature checkout, `software-factory dispatch launch --build add-export` validates the branch and task plan. A build task looks like `- [ ] 1.1 [backend-developer] [files: src/export.js, src/export.test.js] Export CSV (req: export) — verify: unit tests`. Use numbered groups. Consecutive groups marked `(parallel)` can share a batch. A task with `[after: 1.1, 2.3]` straight after its file list waits only for the build tasks it names, and `[after: -]` waits for none. Shared files always keep plan order. Even one specialist can take several independent assignments. Only the director checks off verified work. It recomputes after each accepted report and passes the tasks still in progress with `--running 1.2,2.1`, so one slow task does not hold back unrelated work.
-5. Git writes and GitHub actions follow [`autoApprove`](configuration.md#automatic-approval). Use one reviewed PR per feature. After the final evidence check, use `software-factory sync` in the feature checkout to restore the neutral prompts before committing. Run `software-factory sync --check` to confirm. In its checkout, run `software-factory dispatch launch --verify add-export <target-sha>` with the latest full target commit SHA. This read-only check requires the feature branch, a clean checkout, an up-to-date base and a nonempty diff inside the declared scope. It returns the exact head for review. Verify the target and PR head again before integration. Run required checks against the latest integration base using the [GitHub merge queue](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-a-pull-request-with-a-merge-queue) where configured. Otherwise integrate one PR at a time and retest when the base changes. Stop and replan if actual edits exceed declared scope.
+5. Git writes and GitHub actions follow [`autoApprove`](configuration.md#automatic-approval). Use one reviewed PR per feature. After the final evidence check, use `software-factory sync` in the feature checkout to restore the neutral prompts before committing. Run `software-factory sync --check` to confirm. In its checkout, run `software-factory dispatch launch --verify add-export <target-sha>` with the latest full target commit SHA. This read-only check requires the feature branch, a clean checkout, an up-to-date base and a nonempty diff inside the declared scope. It returns the exact head for review. Verify the target and PR head again before integration. Run required checks against the latest integration base using the [GitHub merge queue](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-a-pull-request-with-a-merge-queue) where configured. Otherwise integrate one PR at a time and retest when the base changes. Reviews are repeated only when [the merge touched the feature's files](#after-a-merge). Stop and replan if actual edits exceed declared scope.
 
 Reservations persist in the coordinator's ignored state directory. All directors must use the same checkout. After interruption, preview the roadmap and reconcile each current claim against its worktree, session and gate. A timeout never authorizes a second writer. Once integrated, verify the archive in the coordinator, mark the row `done`, and run `software-factory dispatch launch --release <claim-uuid>`. For canceled work, stop all writers before releasing and reconcile any remaining active change. Releasing alone does not complete a feature.
 
@@ -150,14 +150,43 @@ The validator tries to meet the proposed spec while failing the user’s goal. A
 
 Run `software-factory validation check <id>` before design and on resume. Build dispatch checks the latest decision automatically. Changes to any input require fresh validation. A new validation supersedes the previous test and both reviews even if the code is unchanged. The hashes survive moving the change to its dated archive.
 
+### Accepting a spec yourself
+
+You can overrule the validator. Read the proposal and scenarios, then run this in your own terminal, in the coordinator or the feature checkout:
+
+```bash
+software-factory validation accept add-slugs --reason "Duplicate titles are out of scope"
+```
+
+It asks you to type the change ID, records your decision in the feature checkout and adds an entry by `human` to the factory log. `validation check` then passes and the director continues. `supervise` no longer counts the feature as blocked. The acceptance covers exactly the current proposal and scenarios: any edit to them cancels it, and so does a later validator verdict. Tests and reviews recorded before it must be repeated, as after any new validation.
+
+Generated permissions deny the command to every agent, and it refuses to run without a terminal. These stop an agent that uses the command normally. They do not stop one that sets out to get around them, for example by simulating a terminal from a script or by writing to the local database. The record shows what was run on this machine, not a verified identity.
+
 ### Revision checks
 
 1. The tester verifies the assigned `validationRun` key before preparing tests and again after execution. A test started under an earlier validation cannot pass under its replacement. In the feature checkout the tester compares `software-factory evidence digest <id>` before and after running tests. A passing handoff records the digest, the test report hash and a test receipt key.
 2. Both reviewers use that key as `testRun` and report the same digest. The director accepts each report through the coordinator. Major and blocker findings require fixes. Minor findings and nits may pass with an advisory disposition.
-3. Run `software-factory evidence check <id>` before deployment, archiving and integration. If documentation or other covered files changed, repeat testing and both reviews. A new test receipt supersedes both earlier reviews.
+3. Run `software-factory evidence check <id>` before deployment, archiving and integration. If the feature changed any covered file, including documentation, repeat testing and both reviews. Testing the same files again also replaces both reviews. A [merge](#after-a-merge) is the exception.
 4. `dispatch --verify` also enforces this check. Keep the feature checkout and ignored state available until integration. A missing ledger or a modified report requires fresh verification.
 
-The implementation digest covers working files, including untracked files that Git does not ignore. It excludes board messages, runtime state, generated agents and OpenSpec changes and specs so that recording a decision or archiving a change does not invalidate the review. The evidence ledger records identifiers, verdicts and hashes locally. It cannot replace independent CI or authenticate the operating-system user.
+The implementation digest covers working files, including untracked files that Git does not ignore. It excludes board messages, runtime state, generated agents and OpenSpec changes and specs so that recording a decision or archiving a change does not invalidate the review.
+
+#### After a merge
+
+Bringing another feature's work into a branch always makes its test receipt stale, because tests cover the whole checkout. The reviews are bound to a second, narrower digest of the feature's own files. After a new test PASS, `evidence check` keeps a review if that digest and the spec validation are unchanged, and lists it under `kept`. Otherwise it names the reviews to repeat.
+
+A feature's own files are:
+
+- every file inside its `Writes` in the roadmap, even one it never edited, and
+- every file that differs from the integration branch as last merged, wherever it is. This includes uncommitted and untracked files.
+
+The second rule means the feature's own later edits always end its reviews, also outside `Writes`. A file outside both groups is identical to the integration branch, so it can only have changed through a merge. The integration branch is the coordinator's branch or its upstream, whichever the feature merged most recently.
+
+Both reviews are repeated after every merge, as before, when the two cannot be told apart: without Git, with `exclusive` or missing `Writes`, or when the coordinator itself is on a `change/` branch.
+
+**The tradeoff:** reviewers do not recheck how another feature's merged code affects this one. Only the tests can catch that, so cover shared behavior with integration tests.
+
+The evidence ledger records identifiers, verdicts and hashes locally. It cannot replace independent CI or authenticate the operating-system user.
 
 ## Board
 

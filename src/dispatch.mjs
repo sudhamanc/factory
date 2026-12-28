@@ -22,6 +22,13 @@ const declared = (writes) => Boolean(writes) && writes !== '-';
 const scopeOf = (writes) => (declared(writes) && writes !== EXCLUSIVE ? paths(writes) : null);
 
 const within = (a, b) => a === b || a.startsWith(b + '/');
+
+/** Test whether a file is inside a feature's Writes, or null when Writes names no files. */
+export function writesMatcher(writes) {
+  const scope = scopeOf(writes);
+  return scope && ((file) => keys(scope).some((dir) => within(file.toLowerCase(), dir)));
+}
+
 function overlaps(one, two) {
   if (!one.length || !two.length) return true; // legacy or unknown scope is exclusive
   return one.some((a) => two.some((b) => within(a, b) || within(b, a)));

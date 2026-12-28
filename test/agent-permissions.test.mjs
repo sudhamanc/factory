@@ -60,6 +60,16 @@ test('deployment is off by default and requires two exact, distinct target-bound
   assert.doesNotMatch(prompt(disabled, ops), /## Mode .deploy./);
 });
 
+test('with automatic approval the final report keeps the deployment and does not ask about it', () => {
+  const report = (config) => prompt(files(config), 'factory').split('## Final report')[1].split('\n## ')[0];
+  const automatic = report(configured());
+  assert.match(automatic, /Keep what was deployed\. Report its cost and cleanup command/);
+  assert.doesNotMatch(automatic, /ask whether/);
+  assert.doesNotMatch(prompt(files(configured()), 'factory'), /cleanup question/);
+  assert.match(report({ ...configured(), autoApprove: false }), /ask whether to \*\*keep\*\*/);
+  assert.doesNotMatch(report(DEFAULTS), /deployed/);
+});
+
 test('integration runs without prompts while deletions and gate bypasses are refused', () => {
   const agents = files(DEFAULTS, 'add-export');
   const manual = files({ ...DEFAULTS, autoApprove: false }, 'add-export');

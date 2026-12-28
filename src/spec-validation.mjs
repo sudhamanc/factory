@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, opendirSync, readSync } from 'node:fs';
 import { posix } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -141,6 +141,24 @@ function ledger(root, config, change) {
   return recordPath(root, config.paths.state, 'spec-validation-' + change + '.sqlite');
 }
 
+const SCHEMA = 'CREATE TABLE IF NOT EXISTS validations (key TEXT PRIMARY KEY, feature TEXT, status TEXT, specDigest TEXT, source TEXT, sourceDigest TEXT, challengeDigest TEXT)';
+
+/**
+ * Record that a person accepts the current proposal and scenarios without a
+ * validator PASS. It holds for exactly these texts and until the next verdict.
+ */
+export function acceptSpec(root, config, change) {
+  const file = ledger(root, config, change);
+  const digest = specDigest(root, config, change);
+  mkdirSync(recordPath(root, config.paths.state), { recursive: true, mode: 0o700 });
+  return transaction(file, (db) => {
+    db.exec(SCHEMA);
+    const key = randomUUID() + ':1';
+    db.prepare("INSERT INTO validations VALUES (?,?,'ACCEPTED',?,NULL,NULL,NULL)").run(key, change, digest);
+    return { key, change, specDigest: digest, accepted: true };
+  });
+}
+
 export function recordValidation(root, config, result) {
   const { agent, stage, change, status, run, attempt, challenge } = result;
   if (agent !== 'spec-validator' || stage !== 'validate-spec') throw Error('Wrong spec validation owner or stage');
@@ -152,7 +170,7 @@ export function recordValidation(root, config, result) {
   if (pass && !validateChallenge(challenge)) throw Error('Unresolved spec challenge cannot pass');
   mkdirSync(recordPath(root, config.paths.state), { recursive: true, mode: 0o700 });
   return transaction(file, (db) => {
-    db.exec('CREATE TABLE IF NOT EXISTS validations (key TEXT PRIMARY KEY, feature TEXT, status TEXT, specDigest TEXT, source TEXT, sourceDigest TEXT, challengeDigest TEXT)');
+    db.exec(SCHEMA);
     if (db.prepare('SELECT 1 FROM validations WHERE key=?').get(key)) throw Error('Duplicate handoff');
     // A failed or blocked validation supersedes approval even if inputs disappeared.
     const source = pass ? sourcePath(challenge.source) : null;
@@ -174,6 +192,9 @@ export function requireValidation(root, config, change) {
   try {
     db.exec('PRAGMA busy_timeout=2500');
     const row = db.prepare('SELECT * FROM validations ORDER BY rowid DESC LIMIT 1').get();
+    // A person's acceptance has no source document: the person states the intent.
+    if (row?.feature === change && row.status === 'ACCEPTED' && row.specDigest === specDigest(root, config, change))
+      return { key: row.key, change, specDigest: row.specDigest, accepted: true };
     if (row?.feature !== change || row.status !== 'PASS' || row.specDigest !== specDigest(root, config, change, row.sourceDigest) ||
         row.sourceDigest !== sourceHash(root, config, row.source)) throw Error('Missing or stale spec validation for ' + change);
     return { key: row.key, change, specDigest: row.specDigest };

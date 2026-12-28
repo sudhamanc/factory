@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Fewer needless stops in unattended runs.
+
+- With `autoApprove` on, the final report keeps a deployed environment and states its cost. It no longer asks whether to clean up. Teardown still asks.
+- **Changed rule:** after merging other work, a feature is tested again but keeps its reviews unless the merge touched its files. Its own changes still end both reviews. Reviewers do not recheck side effects of merged work, so tests must cover them.
+- Archived features can be retested after a merge. The specialists leave the archived reports alone instead of recreating the change.
+- `validation accept <change>` records your decision to accept a spec the validator refused. Agents are denied it, and it needs a terminal.
+- `doctor` warns when `AGENTS.md`, a context document or a role overlay requires deployments while `stages.deploy` is off.
+- Upgrade: run `software-factory sync`. Reviews recorded by an earlier version stay valid until the next merge.
+
 Unattended features: no approval stalls, and roadmaps that claim in parallel.
 
 - **Changed default:** `autoApprove` lets commits, pushes, merges and a configured deployment run without a prompt. Commands that delete files, branches or GitHub data, and force pushes, are refused. Teardown still asks. Set it to `false` for the earlier prompts.

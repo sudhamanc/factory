@@ -94,7 +94,7 @@ In a Git project, move running features like this:
 
 Roadmaps written before `dispatch --check` existed may have `-` in `Writes`. Replace it with real paths, because `--claim` refuses such rows. OpenCode 2.6.7 applies synced agent files to open sessions. With another version, reopen OpenCode.
 
-Before resuming an active change, run `software-factory validation check <id>` in its feature checkout. For a missing or stale decision, resume at independent validation and obtain new test and review receipts. Archived changes need no backfill.
+Before resuming an active change, run `software-factory validation check <id>` in its feature checkout. For a missing or stale decision, resume at independent validation, or [accept the spec yourself](how-it-works.md#accepting-a-spec-yourself), and obtain new test and review receipts. Archived changes need no backfill.
 
 `sync` also adds missing starter documents and the architecture skill to older projects, and renders the bundled `factory-*` skills. Dispatch requires them, so run `sync` before resuming after an upgrade. Build handoffs need [practice evidence](configuration.md#evidence-checks). For changes that started without it, set `evidence.tdd` and `evidence.rootCause` to `false` until active changes finish.
 `sync` refreshes the command files that Factory generated, including those from versions that did not mark them. It skips a command file you edited and names it, and `feature start` stops until you resolve it. Save your changes under another command name, delete the original and run `sync` again.

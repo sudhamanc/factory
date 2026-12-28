@@ -162,7 +162,7 @@ The director can dispatch configured specialists and Explore. Direct edits are l
 - `git commit`, `git push`, `git merge`, `git rebase`, `git worktree add`, `gh pr create` and `gh pr merge`. The default entry `git push *` therefore does not cause a prompt while `autoApprove` is `true`.
 - Commands that delete or force-push. While `autoApprove` is `true` they are refused, even when `approvals` lists them.
 
-`deny` always wins. Every agent is denied `launch`, `supervise`, `feature` and `intake confirm`, because a person runs them. Only the director may run `park`, after asking you.
+`deny` always wins. Every agent is denied `launch`, `supervise`, `feature`, `intake confirm` and [`validation accept`](how-it-works.md#accepting-a-spec-yourself), because a person runs them. Only the director may run `park`, after asking you.
 
 ### Automatic approval
 
@@ -184,7 +184,7 @@ Refusals match the text of a command. They cannot see deletions made by a script
 
 ### Deployment policy
 
-Leave `stages.deploy` false unless the project has reviewed both deployment and teardown procedures. To enable them, declare a top-level `deployment` object in `.factory/config.json` and set `stages.deploy` to `true`. This example uses an illustrative command named `release`.
+Leave `stages.deploy` false unless the project has reviewed both deployment and teardown procedures. While it is off, `software-factory doctor` warns about rules that seem to require a deployment, such as "Every feature must be deployed to dev". It reads `AGENTS.md`, `project.context` and the role overlays, but no documents they link to. It matches plain English statements, so it can miss a rule or misread one. The warning never fails the check. To enable them, declare a top-level `deployment` object in `.factory/config.json` and set `stages.deploy` to `true`. This example uses an illustrative command named `release`.
 
 ```json
 {
@@ -198,7 +198,7 @@ Leave `stages.deploy` false unless the project has reviewed both deployment and 
 
 Commands must be distinct literal invocations. Put the exact target last, as a positional argument or as `--target=staging`. Wildcards, shell operators, substitutions and pipelines are rejected. Do not include credentials. Run `software-factory sync` after changing this policy.
 
-Generated rules deny variants of the declared operations and allow the DevOps engineer only the exact deployment and teardown commands. Teardown always asks. Deployment asks when [`autoApprove`](#automatic-approval) is `false`. A matching project denial takes precedence. Reject a command if the action or target differs. Approve only once and avoid saving persistent approvals. Confirm the tool policy in the target project. Shell permissions cannot isolate arbitrary code or enforce permissions at the cloud provider.
+Generated rules deny variants of the declared operations and allow the DevOps engineer only the exact deployment and teardown commands. Teardown always asks. Deployment asks when [`autoApprove`](#automatic-approval) is `false`. A matching project denial takes precedence. With `autoApprove` on, the final report keeps the environment and states its cost and cleanup command without asking. With it off, the director asks whether to keep or clean up. Reject a command if the action or target differs. Approve only once and avoid saving persistent approvals. Confirm the tool policy in the target project. Shell permissions cannot isolate arbitrary code or enforce permissions at the cloud provider.
 
 ## Telemetry
 
