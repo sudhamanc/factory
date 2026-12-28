@@ -21,13 +21,13 @@ Daily use
   dashboard [--port 4711]          Mission control for this project
   board <command> …                Collaboration board (post, reply, threads, show, ack, fix, verify, close, reopen)
   log --change <id> …              Append a factory log entry; \`log check\` audits logs
-  launch <roadmap-id> [--limit <n>] [--no-watch]
+  launch <roadmap-id> [--limit <n>] [--checkpoint plan] [--no-watch]
                        Claim ready features, start their directors and supervise them
   supervise [--once [--json]] [--interval <seconds>]
                        Show stalled features and resume idle directors
   park <change> [--reason <text>] | park --resume <change> | park --list
                        Set an old change aside so it stops blocking claims
-  feature start <change> [--path <dir>] [--session <id>] [--no-open]
+  feature start <change> [--path <dir>] [--session <id>] [--checkpoint plan] [--no-open]
                        Create a reserved feature's worktree and open its own director
   assign <change> <stage> <agent> [ids] [--files <a,b>]
                        Check and register one dispatch and print its handoff block

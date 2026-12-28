@@ -8,13 +8,13 @@ import { CONFIG_FILE, loadConfig, project } from '../config.mjs';
 import { readLink, worktrees, writeLink } from '../coordinator.mjs';
 import { rows } from '../dashboard/plan.mjs';
 import { validChange } from '../identity.mjs';
-import { standards } from '../standards.mjs';
+import { requiredSkills, skillDirs, standards } from '../standards.mjs';
 import { reservations } from './dispatch.mjs';
 import { parkedChanges } from './park.mjs';
 import { recordPath } from './records.mjs';
 import { sync } from './setup.mjs';
 
-const USAGE = 'Usage: feature start <change> [--path <dir>] [--session <id>] [--no-open]';
+const USAGE = 'Usage: feature start <change> [--path <dir>] [--session <id>] [--checkpoint plan] [--no-open]';
 const git = (root, ...args) =>
   execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
 
@@ -22,10 +22,15 @@ const git = (root, ...args) =>
 export function checkBase(root, config, claim) {
   const { docs, roadmaps } = config.paths;
   const needed = [CONFIG_FILE, '.factory/.gitignore', '.factory/roles', '.opencode/agents', '.opencode/commands', '.opencode/skills',
-    'AGENTS.md', 'README.md', posix.join(docs, 'architecture/brief.md')];
+    '.agents/skills/openspec*', '.claude/skills/openspec*', 'AGENTS.md', 'README.md', posix.join(docs, 'architecture/brief.md')];
   const changed = git(root, 'status', '--porcelain', '-z', '--untracked-files=all', '--no-renames', '--', ...needed)
     .split('\0').filter(Boolean).map((line) => line.slice(3));
   if (changed.length) throw Error('Commit these files before starting a feature: ' + changed.slice(0, 10).join(', '));
+  // `git status` hides ignored files, so look for the required skills in the commit itself.
+  const committed = new Set(git(root, 'ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...skillDirs).split('\0'));
+  const absent = requiredSkills(config).filter((name) => !skillDirs.some((dir) => committed.has(`${dir}/skills/${name}/SKILL.md`)));
+  if (absent.length)
+    throw Error(`The last commit lacks these skills: ${absent.join(', ')}. Check that Git does not ignore them, then commit them`);
   let text;
   try {
     text = git(root, 'show', `HEAD:${posix.join(roadmaps, claim.track + '.md')}`);
@@ -36,7 +41,7 @@ export function checkBase(root, config, claim) {
 }
 
 /** Create or reuse the worktree for a reserved change and link it to the coordinator. */
-export function prepareFeature(root, config, change, /** @type {{ path?: string }} */ { path } = {}) {
+export function prepareFeature(root, config, change, /** @type {{ path?: string, checkpoint?: string }} */ { path, checkpoint } = {}) {
   if (!validChange(change)) throw Error(USAGE);
   if (!existsSync(join(root, '.git'))) throw Error('Feature sessions need a Git repository');
   if (readLink(root, config)) throw Error('Run `feature start` in the coordinator checkout');
@@ -69,14 +74,16 @@ export function prepareFeature(root, config, change, /** @type {{ path?: string 
   if (conflicts.length) throw Error('Hand-written files block the feature prompts: ' + conflicts.join(', '));
   const missing = standards(checkout, local).filter((c) => !c.pass);
   if (missing.length) throw Error(`Standards missing in ${checkout}: ` + missing.map((c) => c.name).join(', '));
-  const link = { ...readLink(checkout, local), root };
+  const link = { ...readLink(checkout, local), root, ...(checkpoint && { checkpoint }) };
   writeLink(checkout, local, link);
   return { change, branch, checkout, created, session: link.session ?? null };
 }
 
-const PROMPT = (change) =>
+const PAUSE = 'The human asked for `--checkpoint plan`: pause for their approval after Stage 6, before any build work.';
+const PROMPT = (change, checkpoint) =>
   `You are the director of the feature session for ${change}. Follow "Feature session" in your instructions. ` +
-  'Start at the first stage whose gate is not met, or at Stage 2 for a new feature.';
+  'Start at the first stage whose gate is not met, or at Stage 2 for a new feature.' +
+  (checkpoint ? ' ' + PAUSE : '');
 
 /** Director sessions already in this checkout, including any opened without `feature start`. */
 export const directors = (sessions, checkout) =>
@@ -86,6 +93,8 @@ export const sessionList = (checkout) => '/api/session?limit=100&directory=' + e
 /** Start the feature's director without a terminal, reusing its session so one feature never gets two. */
 export function startDirector(root, { change, checkout, session }, run = spawnSync) {
   const config = loadConfig(checkout);
+  const link = readLink(checkout, config);
+  const save = (fields) => writeLink(checkout, config, { ...link, root, session, ...fields });
   const call = (...args) => run('opencode', args, { cwd: checkout, encoding: 'utf8', timeout: 60000 });
   let known = session && call('api', 'get', '/api/session/' + session).status === 0;
   if (!known) {
@@ -97,8 +106,15 @@ export function startDirector(root, { change, checkout, session }, run = spawnSy
     if (found.length) {
       [session] = found;
       known = true;
-      writeLink(checkout, config, { root, session });
+      save();
     }
+  }
+  // `told` names the session that knows about the checkpoint, so it hears of it once.
+  if (known && link?.checkpoint && link.told !== session) {
+    const text = `${PAUSE} If the build has already started, tell them instead of pausing.`;
+    if (call('api', 'post', `/api/session/${session}/prompt`, '--data', JSON.stringify({ text })).status !== 0)
+      throw Error(`Could not pass \`--checkpoint plan\` to the open director of ${change}. Run this again`);
+    save({ told: session });
   }
   if (!known) {
     // Create the session and send its first message through the server. A new
@@ -112,10 +128,10 @@ export function startDirector(root, { change, checkout, session }, run = spawnSy
     } catch {
       failed = true;
     }
-    failed ||= !/^ses_\w+$/.test(session) || post(`/api/session/${session}/prompt`, { text: PROMPT(change) }).status !== 0;
+    failed ||= !/^ses_\w+$/.test(session) || post(`/api/session/${session}/prompt`, { text: PROMPT(change, link?.checkpoint) }).status !== 0;
     if (failed)
       throw Error(`OpenCode could not start a session. The worktree is ready at ${checkout}. Check \`opencode --version\` (2.x) and run this again`);
-    writeLink(checkout, config, { root, session });
+    save(link?.checkpoint && { told: session });
   }
   return { session, resumed: Boolean(known) };
 }
@@ -135,6 +151,7 @@ export function main([op, change, ...args]) {
     const key = args.shift();
     if (key === '--no-open') options.noOpen = true;
     else if (key === '--session' && /^ses_\w+$/.test(args[0])) options.session = args.shift();
+    else if (key === '--checkpoint' && args[0] === 'plan') options.checkpoint = args.shift();
     else if (key === '--path' && args[0] && !args[0].startsWith('-')) options.path = args.shift();
     else throw Error(USAGE);
   }
@@ -143,7 +160,8 @@ export function main([op, change, ...args]) {
   const feature = prepareFeature(root, config, change, options);
   if (options.session) {
     feature.session = options.session;
-    writeLink(feature.checkout, loadConfig(feature.checkout), { root, session: options.session });
+    const local = loadConfig(feature.checkout);
+    writeLink(feature.checkout, local, { ...readLink(feature.checkout, local), session: options.session });
   }
   console.log(`${feature.created ? 'Created' : 'Using'} ${feature.checkout} on ${feature.branch}`);
   if (options.noOpen || !process.stdin.isTTY || !process.stdout.isTTY) {

@@ -5,7 +5,7 @@ Turn a requirement into a set of reviewed, tested features in [OpenCode](https:/
 ```mermaid
 flowchart TD
     accTitle: Software Factory from requirement to delivery
-    accDescr: An optional intake turns an idea into a human-confirmed requirements document. The director checks project standards, plans features, and routes independent work to specialists. Each feature is built test-first and passes tests and review before approved integration.
+    accDescr: An optional intake turns an idea into a human-confirmed requirements document. The director checks project standards, plans features, and routes independent work to specialists. Each feature is built test-first and passes tests and review before integration.
     request(["Your requirement"]) --> director["Factory director<br/>OpenCode"]
     request -.->|No written intent yet| intake["/factory-intake<br/>Human-confirmed requirements"] -.-> director
     director --> standards["Project standards<br/>AGENTS.md · README · OpenSpec · Architecture brief"]
@@ -19,7 +19,7 @@ flowchart TD
     checks -->|No| fix["Owner finds the root cause<br/>and fixes the finding"]
     fix --> checks
     checks -->|Yes| finish["Archive"]
-    finish --> delivered(["Approved integration"])
+    finish --> delivered(["Integration"])
     delivered -.-> learning["Verified fixes<br/>Lessons for human review"]
     learning -.-> dashboard
     director -.-> dashboard["Local dashboard<br/>Live work and history"]
@@ -123,13 +123,13 @@ The default `fullstack` preset assigns backend work to `src/` and `lib/`, and fr
 | `.opencode/agents/` and `.opencode/commands/` | Generated agents and slash commands, refreshed by `sync` |
 | `.opencode/skills/architecture-brief/SKILL.md` | Project architecture skill, added if no supported local copy exists |
 | `.opencode/skills/factory-*/` | Bundled [practice and workflow skills](#engineering-practices) with a license notice, refreshed by `sync` |
-| `openspec/` and project-local OpenSpec skills | Specifications, changes and the proposal and archive workflows |
+| `openspec/` and the OpenSpec skills in `.agents/skills/` | Specifications, changes and the proposal and archive workflows. Factory also accepts these skills in `.opencode/skills/` or `.claude/skills/`. |
 
 If `openspec/` already exists, Factory checks for the required skills without rerunning OpenSpec initialization. See [setup fixes](#setup-fixes) if the check fails.
 
 ### Agent collaboration
 
-**`/factory` selects the director, [`factory`](templates/agents/factory.md).** It launches specialists, checks their work, updates completed tasks and asks the human for approvals or blocking decisions. Specialists report back to the director. They use board threads to resolve questions with each other. The arrows below show the order of work for one feature.
+**`/factory` selects the director, [`factory`](templates/agents/factory.md).** It launches specialists, checks their work, updates completed tasks and asks the human for blocking decisions and any approval the project requires. Specialists report back to the director. They use board threads to resolve questions with each other. The arrows below show the order of work for one feature.
 
 ```mermaid
 flowchart TD
@@ -186,7 +186,7 @@ The role links open the source templates. Paths below use the default project la
 | [`backend-developer`](templates/agents/developer.md) | APIs, domain logic, data access and unit tests | `src/**`, `lib/**` |
 | [`frontend-developer`](templates/agents/developer.md) | UI, accessibility and component tests | `web/**`, `app/**`, `public/**` |
 | [`software-engineer`](templates/agents/developer.md) | General implementation and tests in the `single` preset | `src/**`, `lib/**`, `app/**` |
-| [`devops-engineer`](templates/agents/devops-engineer.md) | Infrastructure, CI and release tooling. Deployment is off by default. Enabling it requires a [target and separate approval commands](docs/configuration.md#deployment-policy). | `infra/**`, `.github/**`, `scripts/**` |
+| [`devops-engineer`](templates/agents/devops-engineer.md) | Infrastructure, CI and release tooling. Deployment is off by default. Enabling it requires a [target and separate deploy and teardown commands](docs/configuration.md#deployment-policy). | `infra/**`, `.github/**`, `scripts/**` |
 
 | Verification and delivery role | Evidence returned to the director |
 |---|---|
@@ -248,7 +248,7 @@ Use a lowercase kebab-case ID. For example, put “Test each screen with a scree
 Make the following edits in the **target project**. Keep secrets, API keys and tokens out of all three files.
 
 1. **`README.md`** — Describe what the project does, how to run it locally and how to test it.
-2. **`AGENTS.md`** — Record the stack, directory layout, exact verification commands, project constraints and operations that require human approval. Preserve existing guidance.
+2. **`AGENTS.md`** — Record the stack, directory layout, exact verification commands, project constraints and operations that require human approval. Preserve existing guidance. A rule here that requires approval for commits, pushes or merges still applies when `autoApprove` is on, so remove it if you want unattended runs.
 3. **`.factory/config.json`** — Review `developers`, their `writes` globs and `checks`, and `roles.test-engineer.checks`. Include unit tests in each developer's scope. Keep `stages.deploy` disabled for the first run.
 
 **Record the intended outcome before drafting a proposal.** Use a project Markdown file such as `docs/requirements.md` or a section of the project README. Include a real user, an example and a boundary case. The validator needs a source independent of the proposal. A generated setup stub alone provides no product evidence. To have the Factory interview you instead, use [requirements intake](#requirements-intake).
@@ -335,9 +335,9 @@ The command selects the Factory director. The first run proceeds through these c
 
 1. **Architecture.** The solution architect uses the `architecture-brief` skill to establish `docs/architecture/brief.md`. Review the assumptions and constraints.
 2. **Scope.** The analyst writes a roadmap under `docs/roadmap/` with feature IDs, acceptance criteria, dependencies and expected write paths. The director reserves independent work and runs up to eight agents at once by default.
-3. **Git.** Commits, pushes, merges and a configured deployment run without prompts once their gates pass, and deleting commands are refused. Set [`autoApprove`](docs/configuration.md#automatic-approval) to `false` to review each one. A fresh repository needs its first commit before Git can create feature worktrees. Include the reviewed setup files, project-local skills, brief and roadmap. Exclude `.factory/state/`, secrets and unrelated edits. Then run `software-factory launch <roadmap>` once. It claims the ready features, starts a director for each in its own worktree and shows which ones need you.
+3. **Git.** Commits, pushes, merges and a configured deployment run without prompts once their gates pass, and deleting commands are refused. Set [`autoApprove`](docs/configuration.md#automatic-approval) to `false` to review each one. A fresh repository needs its first commit before Git can create feature worktrees. Include the reviewed setup files, the skills in `.opencode/skills/` and `.agents/skills/`, the brief and the roadmap. Exclude `.factory/state/`, secrets and unrelated edits. Then run `software-factory launch <roadmap>` in a terminal. It claims the ready features, starts a director for each in its own worktree and [shows which ones need you](docs/how-it-works.md#supervising-features). Run it again after you release merged features.
 4. **Independent validation.** The validator looks for a case that satisfies the proposal but fails the intended outcome. Insufficient evidence pauses that feature. Other independent features can proceed.
-5. **Plan review.** `--checkpoint plan` pauses before implementation. Review each feature's proposal, design, task owners, file scopes and checks in `openspec/changes/<id>/` before approving the build.
+5. **Plan review.** `--checkpoint plan` pauses before implementation. In a Git project, add it to `software-factory launch <roadmap>` or `feature start <id>` too, because each feature has its own director. The director then asks you to approve its plan. Review the proposal, design, task owners, file scopes and checks in `openspec/changes/<id>/` of that worktree.
 
 ### Validate the spec before building
 
@@ -352,11 +352,11 @@ software-factory validation digest add-slugs README.md
 software-factory validation check add-slugs
 ```
 
-The digest command only reads inputs. The independent validator's accepted handoff creates the receipt. A changed proposal, scenario or source document blocks build dispatch. Revalidation requires new test and review receipts. When upgrading, run `software-factory sync`, reopen OpenCode and validate active changes before resuming. Archived records stay intact.
+The digest command only reads inputs. The independent validator's accepted handoff creates the receipt. A changed proposal, scenario or source document blocks build dispatch. Revalidation requires new test and review receipts. When upgrading, follow the [upgrade steps](docs/getting-started.md#upgrading). Archived records stay intact.
 
 ### Feature permissions and review evidence
 
-`software-factory feature start <id>` renders the feature's permissions in its own checkout and opens a fresh OpenCode session there. Each reviewer can edit its own report for that change. Shared board threads carry the recipient run ID so two sessions of the same role can work independently.
+`software-factory launch` and `software-factory feature start <id>` render the feature's permissions in its own checkout and start its director there. Each reviewer can edit its own report for that change. Shared board threads carry the recipient run ID so two sessions of the same role can work independently.
 
 The test engineer checks the assigned validation receipt (`validationRun`) before preparing tests and after running them. If the spec is revalidated during testing, the director must start a fresh test run. Both reviewers reference that test receipt (`testRun`) and the same implementation digest. Run `software-factory evidence check <id>` in the feature checkout to verify the recorded results against the current files. A source change requires fresh tests and both reviews. If the checkout or its ignored evidence ledger is lost, repeat verification.
 
@@ -364,7 +364,7 @@ Before staging a feature, the director runs `software-factory sync` followed by 
 
 ### Engineering practices
 
-Practice skills shape how each role works. `sync` renders them into `.opencode/skills/factory-*/` and each assigned role loads them before it starts. They are adapted from [Superpowers](https://github.com/obra/superpowers) v7.1.0 (MIT) with its own workflow removed, and each skill directory carries the license in `NOTICE.md`.
+Practice skills shape how each role works. `sync` renders them into `.opencode/skills/factory-*/`. Assigned roles load test-driven development and verification before they start. They load debugging and receiving review only when a failure or a finding calls for it. They are adapted from [Superpowers](https://github.com/obra/superpowers) v7.1.0 (MIT) with its own workflow removed, and each skill directory carries the license in `NOTICE.md`.
 
 | Skill | Rule | Default roles |
 |---|---|---|
@@ -390,7 +390,7 @@ Exemptions are only for changes with no behavior, such as configuration or gener
 
 **Planning and review.** The planner opens `tasks.md` with `## Global constraints` and up to five `## Review focus` inputs the specs leave open, each pinned to a test. Reviewers classify spec gaps as Missing, Extra or Misunderstood and never lower a severity because of a stated rationale. The test engineer reports each defect with a repro command and a root-cause hypothesis.
 
-**Fix rounds.** The director resumes the owner's session for early fix rounds and starts a fresh session on the last permitted round, with each earlier root cause and attempt. A finding that survives three fix attempts goes to the technical designer as a design issue instead of a fourth fix. Optionally give a role a stronger model with `roles.<id>.model` or `developers.<id>.model`.
+**Fix rounds.** Each fix assignment names the issues and the exact files it may change, and a report that changed another file is rejected. The director resumes the owner's session for early fix rounds and starts a fresh session on the last permitted round, with each earlier root cause and attempt. A finding that survives three fix attempts goes to the technical designer as a design issue instead of a fourth fix. Optionally give a role a stronger model with `roles.<id>.model` or `developers.<id>.model`.
 
 ### Parallel execution
 
@@ -416,11 +416,11 @@ flowchart TD
     class a,b,ai,bi work
 ```
 
-Each worktree has [its own director session](docs/how-it-works.md#feature-sessions), started with `software-factory feature start <id>`. OpenCode launches the specialists. The CLI coordinates reservations and validates assignments. Overlapping files or capabilities can delay a feature even when agents are available. GitHub pushes, PR creation and merges follow [`autoApprove`](docs/configuration.md#automatic-approval).
+Each worktree has [its own director session](docs/how-it-works.md#feature-sessions). `software-factory launch <roadmap>` starts one for every ready feature, and `software-factory feature start <id>` opens a single one. OpenCode launches the specialists. The CLI coordinates reservations and validates assignments. Overlapping files or capabilities can delay a feature even when agents are available. GitHub pushes, PR creation and merges follow [`autoApprove`](docs/configuration.md#automatic-approval). Read the [limits of unattended runs](docs/how-it-works.md#limits-of-unattended-runs) before you leave features running.
 
 ### GitHub integration
 
-Each feature has its own branch, worktree and pull request. Before proposing a merge, the director checks the feature against the latest target commit. A failed check sends the work back to its owner. The diagram shows the GitHub path when a remote is configured.
+Each feature has its own branch, worktree and pull request. Before proposing a merge, the director checks the feature against the latest target commit. A failed check sends the work back to its owner. This check is an instruction to the director, so protect the integration branch on GitHub to enforce it. The diagram shows the GitHub path when a remote is configured.
 
 ```mermaid
 flowchart TD
@@ -516,9 +516,11 @@ printf '%s\n' '{"reason":"The original conclusion was reversed"}' | software-fac
 |---|---|---|
 | Inspect active changes and blockers | OpenCode | `/factory-status` |
 | Preview dependencies, reservations and waiting reasons | Terminal | `software-factory dispatch text-tools` |
+| Find rows that keep features from running in parallel | Terminal | `software-factory dispatch text-tools --check` |
 | Continue interrupted work | OpenCode | `/factory-resume text-tools` |
 | Claim and start every ready feature | Terminal | `software-factory launch text-tools` |
-| See what each feature waits for | Terminal | `software-factory supervise --once` |
+| Watch features and resume idle directors | Terminal | `software-factory supervise` |
+| See once what each feature waits for | Terminal | `software-factory supervise --once` |
 | Set an old change aside | Terminal | `software-factory park add-slugs` |
 | Start or reopen one reserved feature | Terminal | `software-factory feature start add-slugs` |
 | Find out why a change looped, stalled or took long | OpenCode | `/factory-diagnose add-slugs The test stage failed three times` |
@@ -534,7 +536,7 @@ software-factory diagnose add-slugs
 software-factory diagnose add-slugs --json
 ```
 
-The command reads the factory log, the coordinator's gate runs, the feature checkout's evidence receipts and TDD claims, and the change's board threads. It flags reached loop limits, repeated stage work, BLOCKED reports, retries, runs without a heartbeat for over 15 minutes, TDD exemptions, open major findings, long threads and missing or stale validation and evidence.
+The command shows minutes per stage, minutes with no run active and the peak number of parallel runs. It reads the factory log, the coordinator's gate runs, the feature checkout's evidence receipts and TDD claims, and the change's board threads. It flags reached loop limits, repeated stage work, BLOCKED reports, retries, runs without a heartbeat for over 15 minutes, TDD exemptions, open major findings, long threads and missing or stale validation and evidence.
 
 ### Measure prompt changes
 
@@ -553,6 +555,11 @@ npm run eval -- --runs 3 --model anthropic/claude-sonnet-5-5 --out eval-results
 | OpenSpec setup failed or proposal/archive skills are missing | From the target root, run the recovery commands below. If setup already created `.factory/config.json`, retain it. |
 | `/factory` is missing or generated files are stale | Run `software-factory sync` in the target root, resolve any reported hand-written file conflicts, then restart OpenCode there. |
 | `doctor` reports a missing brief or unignored state | Start with `standards --before-brief` and let the architect create the brief. For the default state path, ensure `.factory/.gitignore` contains `state/` and repeat the ignore check. |
+| `Commit these files before starting a feature` | Each worktree starts from the last commit. Commit the listed setup files, brief and roadmap in the coordinator. |
+| `The last commit lacks these skills` | Git ignores the named skills, or they were never committed. Remove the ignore rule and commit them. |
+| `Standards missing in <worktree>` | The feature branch lacks a required file or skill. Commit it in the coordinator, bring it into the feature branch and run the command again. |
+| `Fix the roadmap before claiming` | Correct each row it names. Run `software-factory dispatch <roadmap> --check` to confirm. |
+| `Agent limit reached` | Wait for a running agent to report, or raise [`parallel.agents`](docs/configuration.md#parallel-work). |
 | Dashboard port is occupied | Run `software-factory dashboard --port 4712` and open [localhost:4712](http://localhost:4712). |
 | `Project standards missing: Practice skills` | Run `software-factory sync` to render the bundled skills, or set `"practices": false`. |
 | `Build PASS requires TDD evidence for every assigned ID` | Ask the specialist for the `tdd` entries or a justified exemption. Older sessions predate the rule: restart OpenCode after `sync`. |

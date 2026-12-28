@@ -3,7 +3,7 @@ import { dirname, join, sep } from 'node:path';
 import { practicesFor, roleIds } from './config.mjs';
 
 const skillPath = (name) => `skills/${name}/SKILL.md`;
-const skillDirs = ['.opencode', '.agents', '.claude'];
+export const skillDirs = ['.opencode', '.agents', '.claude'];
 const architecture = skillPath('architecture-brief');
 
 export const openSpecArgs = ['init', '--tools', 'opencode', '--scope', 'project', '--no-animation'];
@@ -57,6 +57,12 @@ Track proposed changes in \`${config.paths.changes}\` and feature plans in \`${c
   return missing;
 }
 
+const openSpecSkills = ['openspec-propose', 'openspec-archive-change'];
+const practiceSkills = (config) => [...new Set(['factory', ...roleIds(config)].flatMap((role) => practicesFor(config, role)))];
+
+/** Skills every feature checkout must contain. */
+export const requiredSkills = (config) => [...openSpecSkills, 'architecture-brief', ...practiceSkills(config)];
+
 /** Fast, offline checks. Never execute a command from an untrusted project. */
 export function standards(root, config, { beforeBrief = false } = {}) {
   const results = [];
@@ -76,11 +82,11 @@ export function standards(root, config, { beforeBrief = false } = {}) {
     );
   }
   requireCheck('OpenSpec initialised', Boolean(inspect(root, config.paths.changes)?.isDirectory()), repair);
-  requireCheck('OpenSpec skills', skill('openspec-propose') && skill('openspec-archive-change'), repair);
+  requireCheck('OpenSpec skills', openSpecSkills.every(skill), repair);
   requireCheck('Architecture brief skill', skill('architecture-brief'), 'run software-factory sync');
-  const practices = new Set(['factory', ...roleIds(config)].flatMap((role) => practicesFor(config, role)));
-  if (practices.size)
-    requireCheck('Practice skills', [...practices].every(skill), 'run software-factory sync');
+  const practices = practiceSkills(config);
+  if (practices.length)
+    requireCheck('Practice skills', practices.every(skill), 'run software-factory sync');
   if (!beforeBrief) {
     const brief = join(config.paths.docs, 'architecture', 'brief.md');
     requireCheck('Architecture brief', content(brief), `run the solution architect in brief mode to write ${brief}`);

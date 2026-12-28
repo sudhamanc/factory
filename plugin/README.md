@@ -3,7 +3,7 @@
 opencode server plugin that sends factory runs to [Langfuse](https://langfuse.com). It is the package's `.` export, so installing the package as an opencode plugin loads it:
 
 ```bash
-opencode plugin add github:<owner>/software-factory     # or "plugins": ["/path/to/factory"] in opencode.jsonc
+opencode plugin add github:sudhamanc/factory     # or "plugins": ["/path/to/factory"] in opencode.jsonc
 ```
 
 The plugin is **inert** unless the session's project has `.factory/config.json` with `telemetry.langfuse.enabled: true`. Setup, credentials and what is traced are described in [docs/telemetry.md](../docs/telemetry.md).

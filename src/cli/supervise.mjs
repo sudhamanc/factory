@@ -99,6 +99,7 @@ export async function observe(root, config, api = opencode) {
         const link = readLink(checkout, loadConfig(checkout));
         f.linked = Boolean(link);
         f.session = link?.session;
+        f.checkpoint = link?.checkpoint;
         if (link && !f.session) {
           const found = directors(await api('get', sessionList(checkout)), checkout);
           if (found.length > 1) f.choices = found;
@@ -139,6 +140,7 @@ const RESUME = (f) =>
   `Continue ${f.id}. You ended your turn with work left and no agent running. First process any agent result you have not recorded. Then follow "Resuming" and "Feature session" in your instructions, ` +
   'and start at the first stage whose gate is not met.' +
   (f.runs.length ? ` These runs have no live agent: ${f.runs.join(', ')}. Reconcile each with \`gate checkpoint\` before a new assignment.` : '') +
+  (f.checkpoint ? ' The human asked for `--checkpoint plan`: start no build work until they have approved the plan.' : '') +
   ' If only the human can unblock this, ask with the question tool. Never pass a hold, a requested checkpoint or an open question on your own.';
 
 /** Choose which idle directors to resume. `memory` persists between rounds. */

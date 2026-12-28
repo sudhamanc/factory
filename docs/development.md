@@ -3,13 +3,20 @@
 ## Layout
 
 ```text
-bin/software-factory.mjs   CLI entry (init, sync, doctor, dashboard, board, log, gate, diagnose, intake, telemetry)
+bin/software-factory.mjs   CLI entry; run `software-factory help` for every command
 src/config.mjs             config defaults (practices, evidence), loading, validation, project discovery
 src/render.mjs             template engine, permission rendering and bundled skills
 src/diagnose.mjs           read-only run diagnosis with cited records
 src/intake.mjs             human confirmation receipts for requirements documents
+src/dispatch.mjs           roadmap parsing, reservations, plan checks and build batches
+src/evidence.mjs           test and review receipts bound to an implementation digest
+src/spec-validation.mjs    independent spec validation decisions
+src/standards.mjs          offline readiness check
+src/lessons.mjs            review lessons and their provenance
+src/identity.mjs           change, run and agent identifiers
 src/coordinator.mjs        link from a feature checkout to the coordinator's ledger
-src/cli/                   feature sessions, setup (init/sync/doctor), board, log, gate, assign and handoff (dispatch, practice evidence, recording)
+src/cli/                   one file per command group: setup (init/sync/doctor), launch, feature, supervise, park,
+                           dispatch, assign, handoff, gate, records, lessons, board, log
 src/dashboard/             local HTTP server and browser app (no build step)
 src/telemetry/             Langfuse credential resolution (plugin + dashboard)
 templates/agents/          agent prompts; developer.md is shared by every developer role
@@ -20,6 +27,7 @@ evals/                     opt-in behavior evals: pressure scenarios run through
 plugin/                    opencode server plugin (Langfuse tracing), loaded via the package's "." export
 test/                      node:test suites (CLI, rendering, dashboard, Chromium e2e)
 plugin/tests/              vitest suites for the plugin
+.github/workflows/ci.yml   lint, type check, CLI and plugin tests on every push
 ```
 
 ## Templates
@@ -34,15 +42,23 @@ Each `templates/skills/factory-*/SKILL.md` renders to `.opencode/skills/` with a
 
 ```bash
 npm test             # node:test (CLI, server, state, browser) + vitest (plugin)
+npm run test:cli     # only the node:test suites
+npm run test:plugin  # only the vitest suites
+npm run lint
 npm run coverage
 npm run typecheck
+npm run format       # rewrite files with Prettier
 npm run eval -- --dry-run   # plan the opt-in behavior evals without calling a model
 ```
 
-The browser test drives headless Chromium. It uses Playwright's cached Chromium shell on macOS or `CHROME_BIN`.
+CI runs lint, the type check and both test suites on every push. A newer push to the same branch cancels the older run.
+
+The browser test drives headless Chromium. It uses Playwright's cached Chromium shell on macOS. On Linux, set `CHROME_BIN` to a Chrome or Chromium binary.
+
+A test limits each rendered agent prompt to 28,672 bytes with the default configuration, with and without deployment and `autoApprove`. The director is close to that limit, so new director text needs cuts elsewhere.
 
 ## Releasing
 
 1. Update `version` in `package.json` and `CHANGELOG.md`.
-2. `npm test && npm run typecheck`.
-3. Tag `vX.Y.Z` and push. Projects upgrade with `npm install -g github:<owner>/software-factory#vX.Y.Z` and `software-factory sync`.
+2. `npm run lint && npm run typecheck && npm test`.
+3. Tag `vX.Y.Z` and push. No release is tagged yet, so `npm install -g github:sudhamanc/factory` installs the latest `main`. After a tag exists, projects upgrade with `npm install -g github:sudhamanc/factory#vX.Y.Z` and `software-factory sync`.

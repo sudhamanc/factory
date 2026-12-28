@@ -10,9 +10,9 @@ import { checkBase, prepareFeature, startDirector } from './feature.mjs';
 import { parkedChanges } from './park.mjs';
 import { supervise } from './supervise.mjs';
 
-const USAGE = 'Usage: launch <roadmap> [--limit 1..16] [--no-watch]';
+const USAGE = 'Usage: launch <roadmap> [--limit 1..16] [--checkpoint plan] [--no-watch]';
 
-export function launch(root, config, name, { limit = undefined, run = undefined, print = console.log } = {}) {
+export function launch(root, config, name, { limit = undefined, checkpoint = undefined, run = undefined, print = console.log } = {}) {
   if (!existsSync(join(root, '.git'))) throw Error('Feature sessions need a Git repository');
   if (readLink(root, config)) throw Error('Run `launch` in the coordinator checkout');
   // Look for uncommitted setup before reserving anything.
@@ -23,7 +23,7 @@ export function launch(root, config, name, { limit = undefined, run = undefined,
   // An earlier launch may have been interrupted, so existing claims are covered too.
   for (const { id } of [...current, ...ready].filter((c) => !parked.has(c.id))) {
     try {
-      const feature = prepareFeature(root, config, id);
+      const feature = prepareFeature(root, config, id, { checkpoint });
       const { resumed } = startDirector(root, feature, run);
       started.push(id);
       print(`${resumed ? 'Already open' : 'Started'}  ${id}  ${feature.checkout}`);
@@ -39,16 +39,17 @@ export function launch(root, config, name, { limit = undefined, run = undefined,
 }
 
 export async function main([name, ...args]) {
-  let limit, watch = true;
+  let limit, checkpoint, watch = true;
   while (args.length) {
     const key = args.shift();
     if (key === '--no-watch') watch = false;
+    else if (key === '--checkpoint' && args[0] === 'plan') checkpoint = args.shift();
     else if (key === '--limit') limit = Number(args.shift());
     else throw Error(USAGE);
   }
   if (!validName(name)) throw Error(USAGE);
   const { root, config } = project();
-  const { started, failed } = launch(root, config, name, { limit });
+  const { started, failed } = launch(root, config, name, { limit, checkpoint });
   if (failed.length) process.exitCode = 1;
   if (watch && started.length) await supervise(root, config);
 }

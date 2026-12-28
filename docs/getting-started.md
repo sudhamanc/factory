@@ -9,8 +9,8 @@ Use Node.js 22.20 or newer for the default [OpenSpec npm command](https://github
 # From a local clone
 cd ~/factory && npm install && npm link
 
-# Or straight from the remote repository, once published
-npm install -g github:<owner>/software-factory
+# Or straight from GitHub
+npm install -g github:sudhamanc/factory
 ```
 
 `software-factory version` confirms the install. Pin a project to a CLI other than the global one by setting `"cli"` in its config, for example `"npx software-factory"` after adding the package as a dev dependency.
@@ -38,9 +38,10 @@ Presets: `fullstack` (default) creates `backend-developer` and `frontend-develop
 
 1. **`AGENTS.md`**: opencode loads it into every agent. Describe the product, architecture, stack, exact commands, standards and constraints. Everything domain-specific belongs here, not in the factory.
 2. **`.factory/config.json`**: set developer roles and their write scopes, check commands, stages (threat model, docs, deploy) and approvals. See [Configuration](configuration.md).
-3. **`.factory/roles/<role>.md`** (optional): extra guidance appended to one agent, for example framework conventions for `frontend-developer` or deploy commands for `devops-engineer`.
+3. **`.factory/roles/<role>.md`** (optional): extra guidance appended to one agent, for example framework conventions for `frontend-developer` or deployment procedures for `devops-engineer`.
 4. Record a user-confirmed goal and one boundary example in a stable project document such as `docs/requirements.md`, or let `/factory-intake <idea>` interview you and write `docs/requirements/<initiative-id>.md` for you to confirm with `software-factory intake confirm <path>`. Include it in the approved base for feature worktrees. The validator needs a source independent of the proposed OpenSpec change.
 5. Run `software-factory sync`, then `software-factory standards --before-brief`.
+6. In a Git project, commit the setup files, including `.opencode/` and the OpenSpec skills in `.agents/skills/`. Each feature worktree starts from that commit, and `launch` refuses to start while a required skill is missing from it.
 
 Optional: make the orchestrator the default agent in `opencode.jsonc`:
 
@@ -63,23 +64,54 @@ In opencode:
 
 The solution architect uses the `architecture-brief` skill to establish `docs/architecture/brief.md` before feature delivery. A custom `paths.docs` changes the brief's parent directory. Use `software-factory standards` for the offline readiness check and `software-factory doctor` for the full environment check.
 
+In a Git project, `/factory` stops once the roadmap is ready. Commit the plan, then start the features from a terminal in the coordinator checkout:
+
+```bash
+software-factory dispatch <roadmap> --check   # rows that block parallel work
+software-factory launch <roadmap>             # claim, start and supervise the ready features
+```
+
+Add `--checkpoint plan` to `launch` to approve each feature's plan before its build.
+
+`launch` keeps running and shows [which features need you](how-it-works.md#supervising-features). Run it again after you release merged features. Read the [limits of unattended runs](how-it-works.md#limits-of-unattended-runs) first.
+
 Watch progress with `software-factory dashboard` (http://localhost:4711).
 
 ## Upgrading
 
 ```bash
-cd ~/factory && git pull && npm install       # or npm install -g github:<owner>/software-factory#<tag>
+cd ~/factory && git pull && npm install       # or npm install -g github:sudhamanc/factory
 cd my-project && software-factory sync         # re-render agents from the new templates
 software-factory doctor
 ```
 
-Reopen OpenCode after syncing. Before resuming an active change, run `software-factory validation check <id>` in its feature checkout. For a missing or stale decision, resume at independent validation and obtain new test and review receipts. Archived changes need no backfill.
+In a Git project, move running features like this:
 
-`sync` also adds missing starter documents and the architecture skill to older projects, and renders the bundled `factory-*` skills. Dispatch requires them, so run `sync` before resuming after an upgrade. Build handoffs now need [practice evidence](configuration.md#evidence-checks); restart running sessions so they load the regenerated prompts, or set `evidence.tdd` and `evidence.rootCause` to `false` until active changes finish.
+1. Let the running agents finish.
+2. Commit the synced files in the coordinator.
+3. Run `software-factory feature start <id> --no-open` for each feature. Check the first one before you do the rest. The command refreshes the feature's prompts and permissions.
+4. Run `software-factory supervise`. It adopts the directors that are already open.
+
+Roadmaps written before `dispatch --check` existed may have `-` in `Writes`. Replace it with real paths, because `--claim` refuses such rows. OpenCode 2.6.7 applies synced agent files to open sessions. With another version, reopen OpenCode.
+
+Before resuming an active change, run `software-factory validation check <id>` in its feature checkout. For a missing or stale decision, resume at independent validation and obtain new test and review receipts. Archived changes need no backfill.
+
+`sync` also adds missing starter documents and the architecture skill to older projects, and renders the bundled `factory-*` skills. Dispatch requires them, so run `sync` before resuming after an upgrade. Build handoffs need [practice evidence](configuration.md#evidence-checks). For changes that started without it, set `evidence.tdd` and `evidence.rootCause` to `false` until active changes finish.
+Command files carry no generated marker, so `sync` skips one that differs from the current template and calls it hand-written. `feature start` then refuses to continue. If you did not edit the file, delete it and run `sync` again.
 `sync --check` reports missing files without writing them and exits nonzero on drift.
 
 For an older generated OpenSpec pin, set `openspec` to `npx -y @fission-ai/openspec@latest` in `.factory/config.json` and run `software-factory sync`. Preview skill updates with `npx -y @fission-ai/openspec@latest update --dry-run` before applying them. If skills are missing, rerun the project-scoped init command above. The offline check cannot verify the installed version behind a custom command.
 
 ## Removing
 
-Delete `.factory/`, the generated files in `.opencode/agents` and `.opencode/commands`, the `.opencode/skills/factory-*` directories (their files carry `Generated by software-factory`), and optionally `openspec/` and `docs/requirements/`. Intake receipts live in `.git/software-factory-intake.sqlite`. Nothing else is modified.
+Remove feature worktrees first, with `git worktree remove`. They are in `../<project>-worktrees`, on `change/<id>` branches. Check each one for unmerged work.
+
+| Remove | Holds |
+|---|---|
+| `.factory/` | Configuration, board, role guidance and local run records |
+| `.opencode/agents/`, `.opencode/commands/`, `.opencode/skills/factory-*/` | Generated files. Agents and skills carry `Generated by software-factory`. The commands are `factory.md` and `factory-*.md`. Keep your own files. |
+| `.git/software-factory-intake.sqlite`, `.git/software-factory-board.sqlite` | Intake receipts and board data shared by worktrees |
+| Optional: `openspec/`, `.agents/skills/openspec*/` | Specifications, changes and OpenSpec's skills |
+| Optional: `.opencode/skills/architecture-brief/`, `docs/requirements/`, `docs/roadmap/`, `docs/architecture/` | Starter skill and project documents |
+
+`init` may also have created `AGENTS.md` and `README.md`. Keep them if you have edited them. If you set `default_agent` to `factory` or added the tracing plugin, undo that in your OpenCode configuration.

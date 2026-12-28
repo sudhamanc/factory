@@ -6,7 +6,7 @@ All eight findings from the [baseline review](https://github.com/sudhamanc/facto
 
 | Finding | Implemented behavior | Regression coverage |
 |---|---|---|
-| 1. Deployment approval | [Configuration](../docs/configuration.md#deployment-policy) defaults to deployment off. Enabling it requires distinct deploy and teardown commands bound to a target. Each exact command requires separate approval for DevOps. | [Generated permission decisions](../test/agent-permissions.test.mjs) |
+| 1. Deployment approval | [Configuration](../docs/configuration.md#deployment-policy) defaults to deployment off. Enabling it requires distinct deploy and teardown commands bound to a target. Teardown always requires approval. Deployment requires current test and review evidence, and approval only when [`autoApprove`](../docs/configuration.md#automatic-approval) is `false`. | [Generated permission decisions](../test/agent-permissions.test.mjs) |
 | 2. Report ownership | [Scoped permissions](../src/render.mjs) grant each reviewer its own report in the assigned change. The director owns logging. [Handoff checks](../src/cli/handoff.mjs) reject reported edits to another feature or another role’s report. | [Permissions](../test/agent-permissions.test.mjs) and [handoffs](../test/review-evidence.test.mjs) |
 | 3. Stale approvals | [Evidence checks](../src/evidence.mjs) bind tests and both reviews to one implementation digest, the latest test receipt and individual report hashes. Changed code requires fresh testing and both reviews. | [Retests, changed reports and archived records](../test/review-evidence.test.mjs) |
 | 4. Late scope failures | The [plan validator](../src/dispatch.mjs) checks every task before selecting a build batch, including later stages and completed tasks. Assign one writer to shared release notes. | [Plan and path checks](../test/plan-scope.test.mjs) |
@@ -33,13 +33,24 @@ The [spec validator](../templates/agents/spec-validator.md) challenges the propo
 
 These controls shape and record agent behavior. They cannot prove that a test failed before its code existed or that a person, rather than another process, ran `intake confirm`. Read exemptions and root causes, and use the evals to measure whether a prompt change helps.
 
+## Unattended features
+
+| Control | Implemented behavior | Regression coverage |
+|---|---|---|
+| Automatic approval | With [`autoApprove`](configuration.md#automatic-approval), [generated rules](../src/render.mjs) allow the director's Git writes and refuse commands that delete or force-push. | [Permission decisions](../test/agent-permissions.test.mjs) |
+| Deployment evidence | [`assign`](../src/cli/assign.mjs) refuses a deployment without current test and review evidence. | [Assignment checks](../test/assign.test.mjs) |
+| Feature sessions | [`launch`](../src/cli/launch.mjs), [`feature start`](../src/cli/feature.mjs) and [`supervise`](../src/cli/supervise.mjs) start, adopt and prompt directors. Agents are denied all three. | [Feature sessions](../test/feature.test.mjs) |
+| Claims and parking | [`dispatch --check`](../src/dispatch.mjs) names rows that block parallel work, and [`park`](../src/cli/park.mjs) sets a change aside. | [Dispatch](../test/dispatch.test.mjs) and [parking](../test/feature.test.mjs) |
+
+Refusals match command text and the evidence check before a merge is a prompt instruction. See the [limits of unattended runs](how-it-works.md#limits-of-unattended-runs).
+
 ## Updating an existing project
 
 1. Keep deployment disabled until the project has reviewed both target-specific commands. Check existing tasks for an owner, a literal `[files: ...]` list and a `verify:` condition.
-2. Run `software-factory sync` in the coordinator. Start a fresh OpenCode session. Run `software-factory sync --change <id>` on the corresponding `change/<id>` branch before opening its feature session.
+2. Run `software-factory sync` in the coordinator. Commit the result, then run `software-factory feature start <id> --no-open` in the coordinator for each running feature. See [Upgrading](getting-started.md#upgrading).
 3. Start new runs with UUIDs. Obtain [independent validation](how-it-works.md#independent-spec-validation) for active changes before accepting downstream [structured handoffs](how-it-works.md#handoffs). Old Markdown reports alone cannot satisfy the new evidence check.
 4. Before staging, restore neutral prompts with `software-factory sync`. Verify `software-factory sync --check` and `software-factory evidence check <id>` in the feature checkout. Keep the local evidence ledger out of Git.
 
 ## Verification boundary
 
-The permission tests evaluate generated rules using inert commands. Confirm both approval prompts and the effect of declining them in the installed OpenCode version before enabling deployment. OpenCode rules govern its tools. A separate process with filesystem access can still change files. The director must compare actual diffs with the assignment, inspect test results and require repository checks before integration.
+The permission tests evaluate generated rules using inert commands. Confirm the teardown prompt, the deployment prompt if `autoApprove` is `false`, and the effect of declining them in the installed OpenCode version before enabling deployment. OpenCode rules govern its tools. A separate process with filesystem access can still change files. The director must compare actual diffs with the assignment, inspect test results and require repository checks before integration.

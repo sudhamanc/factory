@@ -10,6 +10,12 @@ Unattended features: no approval stalls, and roadmaps that claim in parallel.
 - `supervise` shows which features wait for an approval, an answer or a slot, renews the slots of live agents and prompts idle directors up to three times.
 - `dispatch <roadmap> --check` names rows without usable `Writes`, shared paths and active changes outside the roadmaps. `--claim` refuses until they are fixed. `exclusive` marks a feature that must run alone.
 - `park` sets an unfinished change aside so it stops blocking claims.
+- `launch`, `feature start` and `supervise` adopt a director that is already open in a feature checkout. `--session` chooses one when there are several.
+- `supervise` flags commands that run for more than 20 minutes (`long command`) and checkouts without a link to the coordinator (`not linked`).
+- `launch` and `feature start` accept `--checkpoint plan`, so each feature's director pauses for your approval of the plan. Before, the option stopped at the coordinator.
+- `launch` and `feature start` check that the last commit contains the required skills, including OpenSpec's in `.agents/skills/`, before they reserve a feature or create a worktree.
+- The director prompt fits its size limit with deployment on, and the test covers that setup.
+- Documentation checked against the code: approval rules, unattended runs and their limits, upgrading, removal and install commands.
 - Upgrade: run `software-factory sync` and start a fresh OpenCode session. Replace `-` in the `Writes` column of unfinished rows.
 
 Fewer repeated stages, guarded fix rounds and one director per feature.
@@ -41,7 +47,9 @@ Engineering practices adapted from [Superpowers](https://github.com/obra/superpo
 - Prompts: test-first builds and fix assignments for developers, root-cause hypotheses in test defects, reports treated as claims by both reviewers with Missing, Extra and Misunderstood gaps, `## Global constraints` and `## Review focus` in `tasks.md`, and fix rounds that move to a fresh session on the last permitted round and to the designer after three failed attempts.
 - `/factory-intake` interviews the human and has the analyst write one `docs/requirements/<id>.md`. `software-factory intake confirm|check` records and verifies the human's confirmation; agents are denied `confirm`, and requirements documents are protected from feature writers and build tasks.
 - `/factory-diagnose` and `software-factory diagnose <change> [--json]` report a run's timeline and signals, each citing a log line, thread, run or evidence key.
-- `npm run eval` runs opt-in pressure scenarios through `opencode run`, comparing a baseline without practices with the default configuration.
+- `npm run eval` runs opt-in pressure scenarios through `opencode run`, comparing a baseline without practices with the default configuration. Agents may load skills, the scenarios test rules found in the skills, and the report shows whether a skill was read.
+- Dashboard: archived sessions stay Archived, and malformed agent names in old logs no longer appear in the role filter.
+- CI runs lint and all tests on each push.
 - Upgrade: run `software-factory sync`. Dispatch requires the practice skills, and build handoffs need the new evidence unless you turn it off.
 
 ## 0.1.0

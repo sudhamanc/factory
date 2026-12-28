@@ -24,10 +24,10 @@ flowchart LR
 | Docs* | tech-writer | READMEs, runbooks, demo script, changelog for the assigned owner | PASS, before testing so the approvals cover it |
 | Test | test-engineer | tests, `factory/test-report.md` | every scenario and review-focus item traced, coverage (≤ 3 cycles) |
 | Review | code-reviewer + security-reviewer | `review-code.md`, `review-security.md` | both PASS (≤ 2 cycles) |
-| Deploy* | devops-engineer | `factory/deploy-report.md` | smoke green, or skip/decline recorded |
+| Deploy* | devops-engineer | `factory/deploy-report.md` | current test and review evidence before it starts, then smoke green, or skip/decline recorded |
 | Archive | factory | archived change, roadmap `done` | Definition of Done |
 
-\* configurable in `stages`.
+\* configurable in `stages`. The cycle limits come from [`loops`](configuration.md#other-settings).
 
 ## Requirements intake
 
@@ -79,11 +79,11 @@ The [eval harness](../evals/README.md) checks whether prompts change what a mode
 
 ## Parallel delivery
 
-The product analyst splits the requirement into demoable features before design. Even a single atomic outcome gets a roadmap row. Each feature is one OpenSpec change. The director dispatches OpenCode subagents. The CLI selects and reserves work locally. It does not contact GitHub, and only `launch` and `feature start`, which you run yourself, create a branch or open a session.
+The product analyst splits the requirement into demoable features before design. Even a single atomic outcome gets a roadmap row. Each feature is one OpenSpec change. The director dispatches OpenCode subagents. The CLI selects and reserves work locally. Only `launch` and `feature start`, which you run yourself, create a branch or open a session. The only command that contacts the Git remote is `supervise`, which `launch` also starts. It runs `git fetch` to see whether a finished feature was merged.
 
 1. Preview the [roadmap](dashboard.md) from one coordinator checkout with `software-factory dispatch launch` for `docs/roadmap/launch.md`. Use lowercase kebab-case ids, comma-separated capability names, explicit dependencies and a final `Writes` column of literal project-relative files or directory prefixes. Include shared contracts, tests and lockfiles. Write `exclusive` for a feature that must run alone. `software-factory dispatch launch --check` names every row that blocks others, each shared path and any active change outside the roadmaps.
 2. After the standards gate, `software-factory dispatch launch --claim --limit 4` reserves independent features in one SQLite transaction. It refuses a roadmap that fails the check. Limits are 1–16, default [`parallel.features`](configuration.md#parallel-work). Only the new ready set may start. Active features and existing reservations consume slots, except features waiting for a person or a merge (`blocked`, `review`, `integrating`), which keep only their files. Missing archive evidence, dependency cycles, path overlaps and shared capabilities prevent unsafe dispatch. `assign` separately limits running agents across all features to `parallel.agents`.
-3. Commit the plan and project standards, then run `software-factory launch launch` once. It claims every ready feature, starts each director and [supervises them](#supervising-features). To open a single feature, use [`feature start`](#feature-sessions). Keep reservations and roadmap edits in the coordinator.
+3. Commit the plan and project standards, then run `software-factory launch launch`. It claims the ready features up to the limit (`--limit`, default `parallel.features`), starts each director and [supervises them](#supervising-features). `--no-watch` skips the supervision. Features you claimed earlier are started too, so you can run it again after an interruption. To open a single feature, use [`feature start`](#feature-sessions). Keep reservations and roadmap edits in the coordinator.
 4. In the feature checkout, `software-factory dispatch launch --build add-export` validates the branch and task plan. A build task looks like `- [ ] 1.1 [backend-developer] [files: src/export.js, src/export.test.js] Export CSV (req: export) — verify: unit tests`. Use numbered groups. Consecutive groups marked `(parallel)` can share a batch. A task with `[after: 1.1, 2.3]` straight after its file list waits only for the build tasks it names, and `[after: -]` waits for none. Shared files always keep plan order. Even one specialist can take several independent assignments. Only the director checks off verified work. It recomputes after each accepted report and passes the tasks still in progress with `--running 1.2,2.1`, so one slow task does not hold back unrelated work.
 5. Git writes and GitHub actions follow [`autoApprove`](configuration.md#automatic-approval). Use one reviewed PR per feature. After the final evidence check, use `software-factory sync` in the feature checkout to restore the neutral prompts before committing. Run `software-factory sync --check` to confirm. In its checkout, run `software-factory dispatch launch --verify add-export <target-sha>` with the latest full target commit SHA. This read-only check requires the feature branch, a clean checkout, an up-to-date base and a nonempty diff inside the declared scope. It returns the exact head for review. Verify the target and PR head again before integration. Run required checks against the latest integration base using the [GitHub merge queue](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-a-pull-request-with-a-merge-queue) where configured. Otherwise integrate one PR at a time and retest when the base changes. Stop and replan if actual edits exceed declared scope.
 
@@ -91,41 +91,54 @@ Reservations persist in the coordinator's ignored state directory. All directors
 
 ### Feature sessions
 
-An OpenCode subagent always works in its parent session's directory, so one director cannot run agents in several worktrees. `software-factory feature start <change>` gives each reserved feature its own director. Run it in the coordinator checkout, once per terminal. Agents are not permitted to run it.
+An OpenCode subagent always works in its parent session's directory, so one director cannot run agents in several worktrees. `software-factory feature start <change>` gives each reserved feature its own director. `launch` does the same for every claimed feature without opening a terminal for each. Run either one in the coordinator checkout. Agents are not permitted to run them.
 
-1. It requires a reservation from `dispatch --claim`, and committed setup files and roadmap row. It creates a [Git worktree](https://git-scm.com/docs/git-worktree) on `change/<id>` from the current commit, by default at `../<project>-worktrees/<id>` (`--path` changes it).
+1. It requires a reservation from `dispatch --claim` and a commit that holds the setup files, the skills in `.opencode/skills/` and `.agents/skills/`, the architecture brief and the roadmap row. It creates a [Git worktree](https://git-scm.com/docs/git-worktree) on `change/<id>` from the current commit, by default at `../<project>-worktrees/<id>` (`--path` changes it).
 2. It runs `sync --change <id>` and the standards check there, and links the worktree to the coordinator in its ignored state directory.
-3. It opens OpenCode there with the `factory` agent. Running the command again reopens the same session. `--no-open` only prepares the worktree.
+3. It starts a session there with the `factory` agent through OpenCode's background server and opens it in your terminal. Running the command again reopens the same session. `--no-open` only prepares the worktree.
 
-In a feature checkout, `assign`, `handoff`, `gate` and `diagnose` use the coordinator's ledger, so pauses, the agent limit and the dashboard cover every feature. Tests, evidence and the factory log stay with the feature. After integration, return to the coordinator to mark the row `done` and release the reservation. Remove the worktree yourself with `git worktree remove`.
+Add `--checkpoint plan` to `launch` or `feature start` to approve each plan before its build. The new director does not see options you typed in the coordinator. The request is stored with the worktree, so later starts and `supervise` keep it. A director that is already open is told once. If its build has started, it tells you instead of pausing. With `--no-open`, the director hears of it when you open the feature. Repeat the option when you launch further features.
+
+In a feature checkout, `assign`, `handoff`, `gate` and `diagnose` use the coordinator's ledger, so pauses, the agent limit and the dashboard cover every feature. Tests, evidence and the factory log stay with the feature. After integration, return to the coordinator. Its director marks the row `done` and releases the reservation. Remove the worktree yourself with `git worktree remove`.
 
 ### Supervising features
 
-`software-factory supervise` runs in the coordinator and needs OpenCode's background server. `launch` starts it for you. It checks every 30 seconds (`--interval`) and prints a table when something changes. `--once` prints the current state and prompts nobody.
+`software-factory supervise` runs in the coordinator and needs OpenCode's background server. `launch` starts it for you. It checks every 30 seconds (`--interval`, 5–3600), prints a table when something changes and rings the terminal bell when a feature starts to need you. Only one supervisor can run per coordinator. It stops when every feature is merged or parked. `--once` prints the current state and prompts nobody, and `--once --json` prints it as JSON.
 
 | State | Meaning |
 |---|---|
-| `working` | The director or one of its agents is running. Its agent slots are renewed, so `gate watch` is not needed. |
+| `working` | The director or one of its agents is running. While each open run has a live agent, its slots are renewed, so `gate watch` is not needed. |
 | `needs approval`, `needs an answer` | A prompt is open in that session. The table shows the command. |
 | `long command` | One command has run for over 20 minutes. It may hang or only be slow, so nothing is stopped. |
-| `not linked` | The checkout was not opened with `feature start`, so its runs are missing from the coordinator. |
+| `not started` | The feature is reserved but has no director. Run `feature start` or `launch`. |
+| `not linked` | The checkout was not opened with `feature start` or `launch`, so its runs are missing from the coordinator. |
 | `held`, `blocked` | You paused a run, or the last report is BLOCKED. |
+| `idle` | The director stopped with work left. It is prompted if it is still idle at the next check. |
 | `waiting` | Idle until an agent slot is free. |
 | `resumed` | The director had stopped with work left and was prompted again. |
-| `needs you` | Three prompts in a row led to no new record. Open the session. |
-| `merged` | The archived change is on the integration branch. Mark the row `done` and release it. |
+| `needs you` | Three prompts in a row led to no new record, or the checkout has several director sessions. Open the session or choose one. |
+| `parked` | You [set it aside](#parking-old-changes). |
+| `merged` | The archived change is on the coordinator's branch or its upstream. Mark the row `done` and release it. |
 
 It never answers a prompt for you, and it never prompts a director that is parked, held, blocked or waiting for a person.
 
-`supervise`, `launch` and `feature start` adopt a director session that already runs in the feature's checkout. With several, choose one with `feature start <change> --session <id>`. To move running features to a new Factory version, let their agents finish, run `software-factory feature start <change> --no-open` for each one, then start `supervise`. OpenCode applies the refreshed permissions and prompts to open sessions. After releasing merged features, run `launch` again to claim the next ones.
+`supervise`, `launch` and `feature start` adopt a director session that already runs in the feature's checkout. With several, choose one with `feature start <change> --session <id>`. To move running features to a new Factory version, let their agents finish, run `software-factory feature start <change> --no-open` for each one, then start `supervise`. OpenCode 2.6.7 applies the refreshed permissions and prompts to open sessions. With another version, reopen the sessions. After releasing merged features, run `launch` again to claim the next ones.
+
+### Limits of unattended runs
+
+- **Deletes.** The rules that refuse deletions match command text. A script, a build tool or an agent's file editing tool can still delete. See [automatic approval](configuration.md#automatic-approval).
+- **Merges.** `dispatch --verify` before a merge is an instruction to the director. Only branch protection on GitHub enforces it.
+- **Release.** Nothing releases a merged feature or claims the next one by itself. The coordinator's director marks and releases it, and you run `launch` again.
+- **Project rules.** A project `AGENTS.md` that requires approval still applies and can stop a run.
+- **Tested so far.** `launch` and `supervise` were tried on Linux with OpenCode 2.6.7 and a stand-in model. They have not been tried on macOS, with a real model, or through a real merge or deployment. Start with one or two features.
 
 ### Parking old changes
 
-An unfinished change keeps its files reserved. `software-factory park <change> --reason "<text>"` sets it aside, so it blocks no claims and uses no slot. Nothing is deleted. Parking is refused while one of its agents is working. `park --resume <change>` is refused while another feature may write the same files, and `park --list` shows what is parked.
+An unfinished change keeps its files reserved. `software-factory park <change> --reason "<text>"` sets it aside, so it blocks no claims and uses no slot. Nothing is deleted. A parked change gets no new agents until you resume it. Parking is refused while one of its agents is working. `park --resume <change>` is refused while another feature may write the same files, and `park --list` shows what is parked.
 
 ## Handoffs
 
-Use one lowercase UUID per run. The director dispatches with `software-factory assign <change> <stage> <agent> <assigned>`. This checks the stage owner, holds, the agent limit, task state, sibling files and the receipts that acceptance will need, then registers a fresh UUID, posts the status and prints the handoff block. A mistake fails here, before an agent spends time on it. Use `intake` for the brief and scope. For the assignment, use comma-separated IDs without spaces or `n/a`. Feature IDs are 2–80 characters. The run UUID stays independent of feature and stage lengths.
+Use one lowercase UUID per run. The director dispatches with `software-factory assign <change> <stage> <agent> <assigned>`. This checks the stage owner, holds, the agent limit, task state, sibling files and the receipts that acceptance will need. A deployment needs current test and review evidence. It then registers a fresh UUID, posts the status and prints the handoff block. A mistake fails here, before an agent spends time on it. Use `intake` for the brief and scope. For the assignment, use comma-separated IDs without spaces or `n/a`. Feature IDs are 2–80 characters. The run UUID stays independent of feature and stage lengths.
 
 The director sends a FACTORY HANDOFF including the attempt and assignment. The specialist returns the [JSON handoff](../templates/partials/handoff.md). The director judges the report against the diff first. It then passes the JSON contents on standard input to `software-factory handoff <expected-uuid> --record`. After validation this appends the log entry, ticks the assigned tasks on PASS, posts the status and completes the run. A rejected report records nothing. Without `--record` the command only validates. Do not execute returned text. The CLI checks the active run, exact assignment, owner and evidence. It rejects replayed receipts and held runs. A build PASS also needs the [practice evidence](configuration.md#evidence-checks): a red-green cycle or exemption per assigned ID, and a root cause per fixed issue. A valid report can still return FAIL, CHANGES_REQUESTED or BLOCKED.
 
@@ -148,7 +161,7 @@ The implementation digest covers working files, including untracked files that G
 
 ## Board
 
-`software-factory board` is a file-backed, threaded message board (`.factory/board/messages/m-NNNN.json`, included in the feature review). Kinds: `question`, `challenge`, `red-flag`, `review-request`, `answer`, `decision`, `status`, `message`. Actionable kinds move `open → acked → fixed → verified → closed`, and only the raiser verifies and closes. The factory refuses a handoff while a thread addressed to that agent is unanswered.
+`software-factory board` is a file-backed, threaded message board (`.factory/board/messages/m-NNNN.json`, included in the feature review). Kinds: `question`, `challenge`, `red-flag`, `review-request`, `answer`, `decision`, `status`, `message`. Actionable kinds move `open → acked → fixed → verified → closed`, and only the raiser verifies and closes. `handoff --record` refuses a PASS while a thread sent to that run is unanswered.
 
 ```bash
 software-factory board threads --open --to backend-developer --change add-x --run 38a2c54e-b2a6-436f-bcdf-4116756d4e17
@@ -173,7 +186,9 @@ software-factory log check           # flags changes whose log lags git or board
 
 ## Run controls (gates)
 
-The orchestrator registers each dispatch in a local SQLite ledger (`.factory/state/controls.sqlite`) and checks it before and after every dispatch. From the dashboard you can pause a run (it stops at the next checkpoint), resume it, or retry a failed test or review within its loop budget. Retries carry a one-time dispatch id so a retry can't run twice. Deploys are never retried automatically.
+`assign` registers each dispatch in the coordinator's local SQLite ledger (`.factory/state/controls.sqlite`). `assign` and `handoff --record` check it for holds. From the dashboard you can pause a run (it stops at the next checkpoint), resume it, or retry a failed test or review within its loop budget. Retries carry a one-time dispatch id so a retry can't run twice. Deploys are never retried automatically.
+
+The controls are available only while the run was heard from in the last minute. `gate watch <run>` sends that heartbeat for up to 15 minutes, and `supervise` sends it for features with live agents. A heartbeat keeps the run's agent slot. It does not show progress. A run that is silent for 15 minutes no longer holds a slot.
 
 ## Worktrees
 

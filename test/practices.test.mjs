@@ -202,9 +202,18 @@ test('prompts carry review focus, fix rounds and evidence rules that follow conf
   const factory = files.get('agents/factory.md');
   assert.match(factory, /#### Fix rounds[\s\S]*\*\*fresh\*\* session/);
   assert.match(factory, /Read each exemption and root cause yourself/);
-  for (const [name, text] of files)
-    // Frontmatter holds permission rules, which never reach the model.
-    if (name.startsWith('agents/')) assert.ok(Buffer.byteLength(text.slice(text.indexOf('\n---\n') + 5)) < 28672, name + ' exceeds the prompt budget');
+  const deployment = { target: 'staging', deploy: 'release deploy --target staging', teardown: 'release teardown --target staging' };
+  for (const deploy of [false, true])
+    for (const autoApprove of [true, false]) {
+      const config = merge(DEFAULTS, { autoApprove, stages: { deploy }, ...(deploy && { deployment }) });
+      for (const [name, text] of render(import.meta.dirname, config))
+        // Frontmatter holds permission rules, which never reach the model.
+        if (name.startsWith('agents/'))
+          assert.ok(
+            Buffer.byteLength(text.slice(text.indexOf('\n---\n') + 5)) < 28672,
+            `${name} exceeds the prompt budget with deploy ${deploy} and autoApprove ${autoApprove}`,
+          );
+    }
 
   const relaxed = render(
     import.meta.dirname,

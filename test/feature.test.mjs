@@ -77,6 +77,67 @@ test('a reserved feature gets a linked worktree that shares the coordinator ledg
   assert.match(ready.stdout, /Created .*add-words on change\/add-words/);
 });
 
+test('OpenSpec skills outside .opencode must be committed before a worktree is created', (t) => {
+  const { root, git, write, commit, config } = setup(t);
+  rmSync(join(root, '.opencode/skills/openspec-propose'), { recursive: true });
+  commit();
+  write('.agents/skills/openspec-propose/SKILL.md', '# Skill');
+  const go = () => launch(root, config, 'launch', { run: server(), print() {} });
+  assert.throws(go, /Commit these files.*\.agents\/skills\/openspec-propose\/SKILL\.md/);
+  write('.gitignore', '.agents/\n');
+  assert.throws(go, /last commit lacks these skills: openspec-propose/);
+  assert.equal(dispatch(root, config, 'launch').current.length, 0);
+  assert.equal(git('worktree', 'list').trim().split('\n').length, 1);
+  write('.gitignore', '');
+  // Unrelated skills do not hold a feature back.
+  write('.agents/skills/mine/SKILL.md', '# Mine');
+  git('add', '.agents/skills/openspec-propose');
+  git('commit', '-qm', 'skills');
+  assert.deepEqual(go().started, [change, 'add-words']);
+});
+
+test('--checkpoint plan reaches new, open and resumed directors, once per session', async (t) => {
+  const { root, commit, config } = setup(t);
+  commit();
+  const sent = [];
+  let open = [], fail = false;
+  const run = (bin, args) => {
+    if (args[1] === 'get') return args[2].startsWith('/api/session?') ? { status: 0, stdout: JSON.stringify({ data: open }) } : { status: 0 };
+    if (args[2] === '/api/session') return { status: 0, stdout: '{"data":{"id":"ses_new"}}' };
+    if (fail) return { status: 1 };
+    sent.push([args[2], JSON.parse(args.at(-1)).text]);
+    return { status: 0 };
+  };
+  const go = (options) => launch(root, config, 'launch', { limit: 1, run, print() {}, ...options });
+  go();
+  assert.doesNotMatch(sent[0][1], /checkpoint/);
+  fail = true;
+  assert.deepEqual(go({ checkpoint: 'plan' }).failed, [change]);
+  fail = false;
+  // The request is kept, so the retry delivers it without the option.
+  go();
+  assert.equal(sent.length, 2);
+  assert.match(sent[1][1], /--checkpoint plan/);
+  go({ checkpoint: 'plan' });
+  assert.equal(sent.length, 2);
+
+  dispatch(root, config, 'launch', { claim: true, limit: 2 });
+  const second = prepareFeature(root, config, 'add-words', { checkpoint: 'plan' });
+  startDirector(root, second, run);
+  assert.match(sent[2][1], /Start at the first stage.*--checkpoint plan/);
+  startDirector(root, prepareFeature(root, config, 'add-words'), run);
+  assert.equal(sent.length, 3);
+  open = [{ id: 'ses_raw', agent: 'factory', location: { directory: second.checkout } }];
+  startDirector(root, { ...second, session: null }, run);
+  assert.equal(sent[3][0], '/api/session/ses_raw/prompt');
+
+  const prompts = [];
+  const api = async (method, path, body) => (method === 'post' ? void prompts.push(body.text) : path === '/api/session/active' ? {} : []);
+  await supervise(root, config, { api, print() {}, wait: async () => {}, rounds: 2 });
+  assert.equal(prompts.length, 2);
+  for (const text of prompts) assert.match(text, /no build work until they have approved the plan/);
+});
+
 test('a link to anything but a worktree of this repository is refused', (t) => {
   const { dir, root, commit, config } = setup(t);
   dispatch(root, config, 'launch', { claim: true });

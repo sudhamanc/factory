@@ -4,7 +4,7 @@ Everything project-specific lives in `.factory/config.json` (plus optional `.fac
 
 ```jsonc
 {
-  "factoryVersion": "0.1.0",
+  "factoryVersion": "0.1.0",                // written by init; informational
   "project": {
     "name": "Acme Shop",                    // shown in prompts and the dashboard
     "context": ["docs/architecture.md"]     // extra documents every agent reads (AGENTS.md is automatic)
@@ -59,7 +59,15 @@ Everything project-specific lives in `.factory/config.json` (plus optional `.fac
 }
 ```
 
-Omitted fields take the defaults shown in `src/config.mjs`. Objects merge with the defaults; arrays replace them. `developers` replaces the default developer roles entirely.
+This example shows most fields. `init` writes fewer of them, and omitted fields take the defaults in `src/config.mjs`. Objects merge with the defaults; arrays replace them. `developers` replaces the default developer roles entirely. `paths` values are literal relative directories without wildcards.
+
+## Other settings
+
+| Setting | Effect |
+|---|---|
+| `loops.test`, `loops.review` | How many test and review cycles the director allows before it escalates to you. |
+| `loops.design` | The same limit for threat-model and spec validation cycles. |
+| `coverage` | Line coverage target, in percent, that the test engineer applies to changed code. |
 
 ## Developer roles
 
@@ -77,12 +85,14 @@ The planner assigns each task to the role whose write scope covers its files, so
 
 ## Core roles
 
-`product-analyst`, `spec-validator`, `solution-architect`, `technical-designer`, `security-reviewer`, `delivery-planner`, `test-engineer`, `code-reviewer`, `tech-writer` and `devops-engineer` always exist (tech-writer only while `stages.docs` is on). Set `roles.<id>.skills` for role-specific skills and `roles.<id>.model` for a role-specific model. The tester and DevOps engineer also consume `checks`. Default scopes follow `paths.docs`, `paths.contracts` and `paths.tests`. A custom `writes` array replaces a role's defaults. Code and security reviewers may edit only their assigned reports. The spec validator cannot have write scopes. If an existing custom developer uses the reserved name `spec-validator`, rename that role and update its assignments before running `software-factory sync`.
+`product-analyst`, `spec-validator`, `solution-architect`, `technical-designer`, `security-reviewer`, `delivery-planner`, `test-engineer`, `code-reviewer`, `tech-writer` and `devops-engineer` always exist (tech-writer only while `stages.docs` is on). Set `roles.<id>.skills` for role-specific skills and `roles.<id>.model` for a role-specific model. The tester and DevOps engineer also consume `checks`. Default scopes follow `paths.docs`, `paths.contracts` and `paths.tests`. The DevOps engineer's defaults also include `scripts/**`, `Dockerfile*`, `docker-compose*.yml` and the runbooks under `paths.docs`. A custom `writes` array replaces a role's defaults. Code and security reviewers may edit only their assigned reports. The spec validator cannot have write scopes. If an existing custom developer uses the reserved name `spec-validator`, rename that role and update its assignments before running `software-factory sync`.
 
 ## Feature permissions
 
+`software-factory launch` and `software-factory feature start <id>` do step 2 for you. Follow the steps by hand only for a feature you run without them.
+
 1. Keep neutral prompts in the coordinator checkout. The analyst can edit roadmaps and the architect can establish the project brief.
-2. In the dedicated feature checkout, run `software-factory sync --change add-export` before launching specialists. Use the actual change ID. In Git, this requires branch `change/add-export`. Load a fresh OpenCode session in that checkout so it reads the scoped permissions.
+2. In the dedicated feature checkout, run `software-factory sync --change add-export` before launching specialists. Use the actual change ID. In Git, this requires branch `change/add-export`. Open the feature's session in that checkout.
 3. After all feature writers have stopped, restore neutral prompts with `software-factory sync` before staging. Keep feature-specific generated permissions out of commits.
 
 The planner creates the assigned task file and the director updates it. The security reviewer owns the threat model and security report. The code reviewer owns the code report, the tester owns the test report and the DevOps engineer owns the deployment report. The director records the log through the CLI. Generic source globs do not authorize edits to other changes, runtime state, generated agent files or the board.
@@ -130,8 +140,8 @@ These checks make the claims explicit and auditable. They cannot prove that a te
 
 | Setting | Effect |
 |---|---|
-| `parallel.features` | Default limit for `dispatch --claim`. A feature whose roadmap status is `blocked`, `review` or `integrating` keeps its files reserved but uses no slot. |
-| `parallel.agents` | How many agents may run at once across all features, and the default limit for `dispatch --build`. `assign` refuses the next one until a report is recorded. A run without a heartbeat for 15 minutes no longer counts. |
+| `parallel.features` | Default limit for `launch` and `dispatch --claim`. A feature whose roadmap status is `blocked`, `review` or `integrating` keeps its files reserved but uses no slot. |
+| `parallel.agents` | How many agents may run at once across all features, and the default limit for `dispatch --build`. `assign` refuses the next one until a report is recorded. A run without a heartbeat for 15 minutes no longer counts. `supervise` and `gate watch` send heartbeats. |
 
 Both accept 1–16. More sessions reach model rate limits sooner and run more test suites at once on your machine. Lower `agents` if you see either. Run `software-factory sync` after a change.
 
@@ -147,19 +157,25 @@ Both accept 1–16. More sessions reach model rate limits sooner and run more te
 
 The director can dispatch configured specialists and Explore. Direct edits are limited to task checklists, roadmap status and archived spec updates. Generated permissions deny direct reads and edits of common environment and private key files. Git commits, pushes, merges, rebases, worktree creation and PR mutations belong to the director and are denied to specialists. These [OpenCode permissions](https://opencode.ai/docs/permissions/) govern matching tool calls. Keep branch protection, CI checks and credential isolation in place.
 
-`approvals` become `ask` rules and `deny` become `deny` rules on every agent's shell permissions, so these commands always need a human or never run.
+`approvals` become `ask` rules and `deny` become `deny` rules on every agent's shell permissions. Two groups of commands follow [`autoApprove`](#automatic-approval) instead of `approvals`:
+
+- `git commit`, `git push`, `git merge`, `git rebase`, `git worktree add`, `gh pr create` and `gh pr merge`. The default entry `git push *` therefore does not cause a prompt while `autoApprove` is `true`.
+- Commands that delete or force-push. While `autoApprove` is `true` they are refused, even when `approvals` lists them.
+
+`deny` always wins. Every agent is denied `launch`, `supervise`, `feature` and `intake confirm`, because a person runs them. Only the director may run `park`, after asking you.
 
 ### Automatic approval
 
-`autoApprove` is `true` by default. Run `software-factory sync` and start a fresh OpenCode session after changing it.
+`autoApprove` is `true` by default. Run `software-factory sync` after changing it. OpenCode 2.6.7 applies the refreshed agent files to open sessions within seconds. With another version, start a fresh session.
 
 | Commands | `true` | `false` |
 |---|---|---|
 | Commit, push, rebase, merge, create a worktree, create or merge a PR (director) | Run | Ask |
 | `deployment.deploy` (DevOps engineer, only with `stages.deploy`) | Run | Ask |
 | `deployment.teardown` | Ask | Ask |
-| Deleting files, branches, tags, stashes, worktrees or GitHub data, `git reset --hard`, any force push | Refused | Only those in `approvals` ask |
-| `gh pr merge --admin` | Refused | Ask |
+| Force push, `git push --delete`, `gh pr merge --admin` or `--delete-branch` (director) | Refused | Ask |
+| `rm -rf`, `git reset --hard`, `git clean` | Refused | Ask, through the default `approvals` |
+| Other deletions: `rm`, `rmdir`, branches, tags, stashes, worktrees, GitHub data | Refused | No Factory rule, so OpenCode's own default applies. Add them to `approvals` to be asked. |
 | Your own `approvals`, such as `npm publish *` | Ask | Ask |
 
 The checks stay in force. `assign` refuses a deployment without current test and review evidence. Before a merge the director runs `dispatch --verify`, which needs the same evidence, a clean checkout and an up-to-date base. That order is an instruction to the director, not a permission rule, so protect the integration branch on GitHub with required checks. A project `AGENTS.md` that requires approval for Git writes still applies: remove that line if you want automatic runs.
