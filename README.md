@@ -36,9 +36,100 @@ flowchart TD
     class dashboard,diagnose monitor
 ```
 
-[Set up the Factory](#1-install-the-tools) · [Meet the agents](#agent-collaboration) · [Define a role](#how-agents-are-defined) · [Follow a task](#how-a-task-changes-hands) · [Engineering practices](#engineering-practices) · [Diagnose a run](#diagnose-a-run)
+[See the architecture](#architecture) · [Set up the Factory](#1-install-the-tools) · [Meet the agents](#agent-collaboration) · [Define a role](#how-agents-are-defined) · [Follow a task](#how-a-task-changes-hands) · [Engineering practices](#engineering-practices) · [Diagnose a run](#diagnose-a-run)
 
 **Start with two separate folders.** The Factory source supplies the CLI and agent templates. The target project owns its code, instructions, configuration and delivery records. Install the CLI once, then repeat steps 2–5 for each project.
+
+## Architecture
+
+The CLI starts director sessions in OpenCode, and agents call the same CLI to claim work, record reports and post messages. Every record stays in your project, where the local dashboard reads it. Solid arrows show the main flow of work. Dotted arrows show monitoring. The [source layout](docs/development.md#layout) lists every module.
+
+```mermaid
+flowchart TD
+    accTitle: Software Factory architecture
+    accDescr: You run the software-factory CLI and the /factory command in OpenCode. The CLI generates agents and skills, claims features and starts one director session per feature. The director hands work to specialists and uses the CLI to claim work, register assignments and record reports. The CLI checks the evidence and keeps records in the target project. The local dashboard reads those records, OpenCode sessions and optional Langfuse traces, and saves replies and run controls.
+    you(["You"])
+
+    subgraph start["CLI · set up and start"]
+        setup["<b>Setup and sync</b><br/>setup.mjs"]
+        launch["<b>Launch and supervise</b><br/>launch.mjs · supervise.mjs"]
+    end
+
+    subgraph opencode["OpenCode"]
+        director["<b>Factory director</b><br/>factory.md"]
+        specialists["<b>Specialist agents</b><br/>templates/agents"]
+        plugin["<b>Tracing plugin</b><br/>plugin/index.ts"]
+    end
+
+    subgraph control["CLI · control the work"]
+        dispatch["<b>Claims and batches</b><br/>dispatch.mjs"]
+        handoff["<b>Assignments and reports</b><br/>assign.mjs · handoff.mjs"]
+        checks["<b>Evidence checks</b><br/>evidence.mjs"]
+        board["<b>Message board</b><br/>board.mjs"]
+    end
+
+    subgraph project["Your project"]
+        prompts[("<b>Agents, skills</b><br/>.opencode")]
+        ledgers[("<b>Local ledgers</b><br/>.factory/state")]
+        plans[("<b>Specs, tasks, logs</b><br/>openspec/changes")]
+        threads[("<b>Threads</b><br/>.factory/board")]
+    end
+
+    dashboard["<b>Local dashboard</b><br/>server.mjs · app.mjs"]
+    langfuse{{"<b>Langfuse</b><br/>optional"}}
+
+    you -->|"init, sync"| setup
+    you -->|launch| launch
+    you -->|"/factory"| director
+    setup -->|generates| prompts
+    launch -->|claims| dispatch
+    launch -->|"starts one per feature"| director
+    director <--->|"handoff, report"| specialists
+    director -->|runs| control
+    specialists --> board
+    specialists -->|write| plans
+    handoff --> checks
+    handoff --> board
+    handoff --> ledgers
+    handoff --> plans
+    dispatch --> ledgers
+    checks --> ledgers
+    board --> threads
+    ledgers <-.-> dashboard
+    plans -.-> dashboard
+    threads <-.-> dashboard
+    opencode -.->|sessions| dashboard
+    plugin -.->|traces| langfuse
+    langfuse -.-> dashboard
+
+    click setup "https://github.com/sudhamanc/factory/blob/main/src/cli/setup.mjs"
+    click launch "https://github.com/sudhamanc/factory/blob/main/src/cli/launch.mjs"
+    click dispatch "https://github.com/sudhamanc/factory/blob/main/src/cli/dispatch.mjs"
+    click handoff "https://github.com/sudhamanc/factory/blob/main/src/cli/assign.mjs"
+    click checks "https://github.com/sudhamanc/factory/blob/main/src/evidence.mjs"
+    click board "https://github.com/sudhamanc/factory/blob/main/src/cli/board.mjs"
+    click director "https://github.com/sudhamanc/factory/blob/main/templates/agents/factory.md"
+    click plugin "https://github.com/sudhamanc/factory/blob/main/plugin/index.ts"
+    click dashboard "https://github.com/sudhamanc/factory/blob/main/src/dashboard/server.mjs"
+    click specialists "https://github.com/sudhamanc/factory/tree/main/templates/agents"
+
+    classDef person fill:#4338CA,stroke:#312E81,color:#FFFFFF,stroke-width:2px
+    classDef blue fill:#DBEAFE,stroke:#2563EB,color:#172554
+    classDef amber fill:#FEF3C7,stroke:#D97706,color:#78350F
+    classDef mint fill:#CCFBF1,stroke:#0D9488,color:#134E4A
+    classDef rose fill:#FFE4E6,stroke:#E11D48,color:#881337
+    classDef gray fill:#F1F5F9,stroke:#475569,color:#0F172A
+    class you person
+    class setup,launch,dispatch,handoff,checks,board blue
+    class director,specialists,plugin amber
+    class prompts,ledgers,plans,threads mint
+    class dashboard rose
+    class langfuse gray
+    style start fill:#2563EB1A,stroke:#2563EB
+    style control fill:#2563EB1A,stroke:#2563EB
+    style opencode fill:#D977061A,stroke:#D97706
+    style project fill:#0D94881A,stroke:#0D9488
+```
 
 ## 1. Install the tools
 
