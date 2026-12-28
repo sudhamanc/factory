@@ -25,7 +25,7 @@ The [spec validator](../templates/agents/spec-validator.md) challenges the propo
 
 | Control | Implemented behavior | Regression coverage |
 |---|---|---|
-| Practice skills | [Bundled skills](../templates/skills) adapted from Superpowers (MIT) render with a license notice and are assigned per role through `practices`. Hand edits are reported as conflicts and symlinked targets are refused. | [Rendering, overrides, conflicts and size limits](../test/practices.test.mjs) |
+| Practice skills | [Bundled skills](../templates/skills) adapted from Superpowers (MIT) render with a license notice and are assigned per role through `practices`. Files without the generated marker are reported as conflicts and symlinked targets are refused. | [Rendering, overrides, conflicts and size limits](../test/practices.test.mjs) |
 | TDD and root-cause evidence | The [handoff check](../src/cli/handoff.mjs) requires a red-green cycle of a changed test or an exemption per assigned ID, and a root cause naming an existing file per fixed issue. The ledger stores IDs and paths only. | [Evidence rules and persistence](../test/review-evidence.test.mjs) |
 | Human-confirmed intake | [Intake receipts](../src/intake.mjs) bind exact bytes to a confirmation that agents are denied. Requirements documents are protected from feature writers and build tasks. | [Receipts, worktrees and permissions](../test/intake-diagnose.test.mjs), [intake handoffs](../test/review-evidence.test.mjs) |
 | Run diagnosis | [`diagnose`](../src/diagnose.mjs) reads the log, gate, evidence and board records and cites each signal. | [Signals and citations](../test/intake-diagnose.test.mjs) |

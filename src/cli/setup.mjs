@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, rm
 import { basename, dirname, join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { CONFIG_FILE, DEFAULTS, VERSION, PACKAGE_ROOT, loadConfig, project } from '../config.mjs';
-import { GENERATED, render } from '../render.mjs';
+import { GENERATED, isGenerated, render } from '../render.mjs';
 import { seedStandards, standards } from '../standards.mjs';
 
 const OUTPUT = '.opencode';
@@ -141,7 +141,7 @@ export function sync(root, options = {}) {
       unchanged.push(rel);
       continue;
     }
-    if (current !== null && !current.includes(GENERATED) && !options.force) {
+    if (current !== null && !isGenerated(rel, current) && !options.force) {
       conflicts.push(rel);
       continue;
     }
@@ -158,7 +158,7 @@ export function sync(root, options = {}) {
     for (const f of readdirSync(dir)) {
       const rel = `${kind}/${f}`;
       if (files.has(rel) || !f.endsWith('.md')) continue;
-      if (readFileSync(join(dir, f), 'utf8').includes(GENERATED)) {
+      if (isGenerated(rel, readFileSync(join(dir, f), 'utf8'))) {
         if (!options.check) rmSync(join(dir, f));
         removed.push(rel);
       }

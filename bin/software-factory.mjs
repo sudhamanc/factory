@@ -59,7 +59,7 @@ function report({ written = [], unchanged = [], conflicts = [], removed = [], cr
   for (const f of created) console.log(`  ${check ? 'missing' : 'created'}  ${f}`);
   for (const f of written) console.log(`  ${check ? 'outdated' : 'wrote   '} .opencode/${f}`);
   for (const f of removed) console.log(`  ${check ? 'stale   ' : 'removed '} .opencode/${f}`);
-  for (const f of conflicts) console.log(`  skipped  .opencode/${f} (hand-written; use --force to replace)`);
+  for (const f of conflicts) console.log(`  skipped  .opencode/${f} (hand-written or edited; use --force to replace)`);
   if (!created.length && !written.length && !removed.length && !conflicts.length)
     console.log(`  ${unchanged.length} files up to date`);
 }

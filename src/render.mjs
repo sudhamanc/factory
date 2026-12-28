@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { validChange } from './identity.mjs';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -218,11 +219,50 @@ function document(name, role, config, vars, writes, model) {
 }
 
 // A bundled skill keeps its frontmatter first so OpenCode can index it. The
-// marker lets sync refresh it and report hand edits as conflicts.
+// marker lets sync refresh it. Sync leaves a file without the marker alone.
 function skill(name, vars) {
   const { head, body } = frontmatter(template(read('skills', name, 'SKILL.md'), vars));
   const marker = `# ${GENERATED} ${VERSION}. Configure practices in .factory/config.json and run \`software-factory sync\`.`;
   return `---\n${marker}\n${head}\n---\n${body.replace(/\n{3,}/g, '\n\n').trimEnd()}\n`;
+}
+
+// A command's marker carries a digest of the rest of the file, so sync can tell
+// an outdated file from one that a person edited.
+const digest = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+const COMMAND_MARKER = new RegExp(`^# ${GENERATED} .*\\(content ([0-9a-f]{16})\\).*\\n`, 'm');
+
+function command(name, vars) {
+  const text = template(read('commands', name), vars);
+  const marker = `# ${GENERATED} ${VERSION} (content ${digest(text)}). \`software-factory sync\` refreshes this file unless you edit it.`;
+  return text.replace('---\n', () => `---\n${marker}\n`);
+}
+
+// Command files had no marker before the digest was added. Every text shipped
+// until then is kept in commands-unmarked/ and matched with any configured
+// values: one line each, and the same value wherever a variable repeats.
+function unmarkedCommand(name, text) {
+  const base = name.replace(/\.md$/, '');
+  return readdirSync(join(TEMPLATES, 'commands-unmarked'))
+    .filter((file) => file.replace(/\.\d+\.md$/, '') === base)
+    .some((file) => {
+      const seen = new Set();
+      const pattern = read('commands-unmarked', file).split(/\{\{(\w+)\}\}/).map((part, i) => {
+        if (i % 2 === 0) return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (seen.has(part)) return `\\k<${part}>`;
+        seen.add(part);
+        return `(?<${part}>[^\\n\`]+)`;
+      });
+      return new RegExp(`^${pattern.join('')}$`).test(text);
+    });
+}
+
+/** Whether sync may replace this file under .opencode/. */
+export function isGenerated(rel, content) {
+  if (!rel.startsWith('commands/')) return content.includes(GENERATED);
+  // Git may check files out with Windows line endings.
+  const text = content.replace(/\r\n/g, '\n');
+  const marker = COMMAND_MARKER.exec(text);
+  return marker ? digest(text.replace(marker[0], () => '')) === marker[1] : unmarkedCommand(rel.slice(9), text);
 }
 
 const notice = () => `<!-- ${GENERATED} ${VERSION}. -->\n\n${read('skills', 'SUPERPOWERS-NOTICE.md').trimEnd()}\n`;
@@ -322,7 +362,7 @@ export function render(root, config, /** @type {{ change?: string }} */ { change
     );
   }
   for (const name of readdirSync(join(TEMPLATES, 'commands')))
-    files.set(`commands/${name}`, template(read('commands', name), base));
+    files.set(`commands/${name}`, command(name, base));
   for (const name of BUNDLED_SKILLS) {
     files.set(`skills/${name}/SKILL.md`, skill(name, base));
     files.set(`skills/${name}/NOTICE.md`, notice());

@@ -8,4 +8,4 @@ New requirement for the software factory:
 
 $ARGUMENTS
 
-Run the full pipeline from your instructions, starting at Stage 0 (Intake). Work automatically through every stage and hand off to the specialist subagents. Stop only for BLOCKED escalations, a `--checkpoint plan` request, or the final report.
+Run the full pipeline from your instructions, starting at Stage 0 (Intake). Work automatically through every stage and hand off to the specialist subagents. Stop only for BLOCKED escalations, a required approval, a `--checkpoint plan` request, the `{{cli}} launch` step that a person runs, or the final report.
