@@ -206,7 +206,7 @@ After integration, save a reusable correction from a reviewer-confirmed, closed 
 
 ## Factory log
 
-`openspec/changes/<id>/factory/log.md` records every stage transition (`## n. stage · agent · STATUS · timestamp`). The dashboard's Kanban reads the last entry. Always write it through the CLI:
+`openspec/changes/<id>/factory/log.md` records every stage transition (`## n. stage · agent · STATUS · timestamp`). The dashboard's Features board reads the last entry. Always write it through the CLI:
 
 ```bash
 software-factory log --change add-x --stage test --agent test-engineer --status PASS --summary "12/12 scenarios traced"

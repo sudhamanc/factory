@@ -463,7 +463,7 @@ Open two terminals in the same target repository. Keep this checkout as the coor
 software-factory dashboard
 ```
 
-Open [localhost:4711](http://localhost:4711). The dashboard is optional. Overview shows active agents, Kanban shows feature status, and History lets you search prior stage reports and runner activity.
+Open [localhost:4711](http://localhost:4711). The dashboard is optional. Home shows which agents are working and what needs you, Features shows each feature's status, Threads holds the agents' discussions, and Costs estimates spending at OpenRouter prices. Items without recent activity are marked stale and folded away.
 
 **Terminal 2 — OpenCode**
 

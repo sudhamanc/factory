@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+A dashboard that shows the project's state at a glance.
+
+- Home opens with what is running, what needs you and how far each started feature is. Pause, Resume and Retry sit beside each run.
+- Every feature, agent, run, session and thread shows how current it is. [Stale items](docs/dashboard.md#current-or-stale) fold away and stay one click from current work.
+- Threads has a channel per feature, its steps below it, and the full discussion with agent names, times, recipients, tasks and files.
+- Costs estimates each session at OpenRouter's listed price, by agent, feature and model. Models without an exact match show no price. The server downloads the public list at most once a day.
+- Kanban is now called Features and Overview is called Home. Existing links still work.
+
 Fewer needless stops in unattended runs.
 
 - With `autoApprove` on, the final report keeps a deployed environment and states its cost. It no longer asks whether to clean up. Teardown still asks.

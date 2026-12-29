@@ -1,3 +1,5 @@
+import { runFreshness } from './freshness.mjs';
+
 const billable = new Set(['GENERATION', 'EMBEDDING']);
 export const categories = ['input', 'output', 'reasoning', 'read', 'write'];
 export function counters(sessions) {
@@ -14,6 +16,63 @@ export function estimate(totals, rates) {
     usd += (totals[k] * rates[k]) / 1e6;
   }
   return Number.isFinite(usd) ? usd : null;
+}
+
+// OpenCode provider ids whose models OpenRouter lists under one author.
+const AUTHORS = {
+  anthropic: 'anthropic',
+  openai: 'openai',
+  google: 'google',
+  'google-vertex': 'google',
+  'google-vertex-anthropic': 'anthropic',
+  xai: 'x-ai',
+  deepseek: 'deepseek',
+  mistral: 'mistralai',
+  moonshotai: 'moonshotai',
+  zai: 'z-ai',
+  minimax: 'minimax',
+  alibaba: 'qwen',
+};
+// These resell other authors' models under the plain model name.
+const RESELLERS = new Set(['opencode', 'opencode-go', 'github-copilot']);
+const plain = (name) => name.toLowerCase().replaceAll('.', '-');
+
+/**
+ * Find the OpenRouter entry for an OpenCode `provider/model`, or null.
+ * Accepts one exact name only: a wrong price is worse than none.
+ */
+export function matchModel(model, models) {
+  const at = model.indexOf('/');
+  if (at < 1) return null;
+  const provider = model.slice(0, at), name = model.slice(at + 1);
+  if (provider === 'openrouter') return models.find((m) => m.id === name) || null;
+  const author = AUTHORS[provider];
+  if (!author && !RESELLERS.has(provider)) return null;
+  // Variants such as `:batch` and moving aliases such as `~author/latest` have other prices.
+  const pool = models.filter((m) => /^[^~:]+$/.test(m.id) && (!author || m.id.startsWith(author + '/')));
+  const find = (wanted) => {
+    const found = pool.filter((m) => plain(m.id.slice(m.id.indexOf('/') + 1)) === wanted);
+    return found.length === 1 ? found[0] : null;
+  };
+  const direct = find(plain(name));
+  if (direct) return direct;
+  // A dated id matches only when OpenRouter's entry is that same dated release.
+  const dated = /^(.+)-(\d{4})-?(\d{2})-?(\d{2})$/.exec(plain(name));
+  const base = dated && find(dated[1]);
+  const release = dated && dated.slice(2).join('');
+  return base && plain(base.snapshot).replace(/(\d{4})-(\d{2})-(\d{2})$/, '$1$2$3').endsWith('-' + release) ? base : null;
+}
+
+/** Add up session costs. `priceOf` returns `{ rates }` or null. Sessions without a price are counted, not guessed. */
+export function costOf(sessions, priceOf) {
+  let usd = 0, priced = 0;
+  for (const s of sessions) {
+    const n = estimate(s, priceOf(s.model)?.rates);
+    if (n === null) continue;
+    usd += n;
+    priced++;
+  }
+  return { usd: priced ? usd : null, priced, total: sessions.length };
 }
 export function roleNames(runs, sessions, extra = []) {
   return [
@@ -110,7 +169,7 @@ export function workHistory({ cards, threads, runs, receipts }) {
       r.change,
       r.agent,
       `${r.stage} · attempt ${r.attempt}`,
-      r.stale ? 'Stale' : r.state,
+      r.stale && runFreshness(r).level === 'stale' ? 'Stale' : r.state,
       r.time,
       'run/' + r.run,
     );

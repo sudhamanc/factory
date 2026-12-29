@@ -165,6 +165,7 @@ test(
           ],
         },
       }),
+      async () => ({ models: [], asOf: Date.now(), stale: false }),
     );
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     t.after(() => {
@@ -185,8 +186,8 @@ test(
     await call('Profiler.enable');
     await call('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
     await call('Page.navigate', { url: path });
-    await waitText('Verifying');
-    await click('.hero .btn');
+    await waitText('Final test');
+    await click('.feature');
     await waitText('Collect final test report');
     await navigate(`change/${f.id}/dependencies`, 'Downstream');
     await navigate(`change/${f.id}/evidence`, 'Related threads');
@@ -202,7 +203,7 @@ test(
       downloadThroughput: -1,
       uploadThroughput: -1,
     });
-    await waitText('Stale');
+    await waitText('Not updating');
     await call('Network.emulateNetworkConditions', {
       offline: false,
       latency: 0,
@@ -240,19 +241,25 @@ test(
     await until(`document.querySelectorAll('#view .line').length === 1`);
     await click(`a[href="#run/${run}"]`);
     await waitText('Operator log');
+    // Channels: one per feature, its steps below, and the discussion with its replies beside them.
     await navigate('threads', 'All worktrees');
+    await waitText('Channels');
+    await click(`a.channel.sub[href="#threads/all?change=${f.id}&topic=general"]`);
+    await until(`document.querySelector('.replies')?.innerText.includes('keep me')`);
     await navigate('insights/cost', 'Usage by change');
     await waitText('local/demo');
     await click('details:has(form[data-rates]) summary');
     await evaluate(`document.querySelector('form[data-rates] input[name=input]').value='1.25'`);
     await click('form[data-rates] button');
-    await waitText('Estimated $1.2500');
+    await waitText('Your own prices');
+    await waitText('$1.25');
     await waitText('Unavailable');
     await navigate('insights/traces', 'Factory traces');
     await click('a[href^="#trace/"]');
     await waitText('Observation waterfall');
-    await navigate('agents', 'Runner activity');
-    await waitText('Live OpenCode sessions');
+    await navigate('agents', 'Working now');
+    await waitText('All agents');
+    await click('[data-key="sessions"] summary');
     await waitText('Session history');
     await click(`a[href="#run/${run}"]`);
     await waitText('Pause');
@@ -275,13 +282,14 @@ test(
     await waitText('dispatched');
     await call('Emulation.setDeviceMetricsOverride', { width: 375, height: 760, mobile: true, deviceScaleFactor: 1 });
     for (const [hash, text] of [
-      ['overview', 'Delivery overview'],
+      ['overview', 'Features by activity'],
       ['history', 'Newest first'],
       ['plan', 'Roadmaps'],
       ['kanban', 'Board'],
       ['threads', 'New thread'],
-      ['agents', 'Agent workload'],
-      ['insights', 'First pass'],
+      ['agents', 'All agents'],
+      ['costs', 'By model'],
+      ['insights', 'Passed first time'],
       ['search', 'Intake routing'],
     ]) {
       await navigate(hash, text);

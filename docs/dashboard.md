@@ -11,17 +11,34 @@ Run it from anywhere inside a factory project. The server binds to `127.0.0.1` o
 
 | View | Shows | Source |
 |---|---|---|
-| Overview | requests, blockers, parallel runners, active changes and roadmap progress | gate ledger, logs, board, roadmaps |
-| Kanban | every change by stage, readiness and assigned runners; [parked](how-it-works.md#parking-old-changes) changes are marked Parked | gate ledger, factory logs, Git and board activity |
+| Home | what runs now, what needs you, work under way, cost and roadmap progress | gate ledger, logs, board, opencode, roadmaps |
+| Features | every change by stage, readiness and assigned agents; [parked](how-it-works.md#parking-old-changes) changes are marked Parked | gate ledger, factory logs, Git and board activity |
+| Agents | live and historical sessions per role, tokens, estimated cost, run controls | opencode service, gate ledger, Langfuse |
+| Threads | a channel per feature, its steps, and the discussions; reply and lifecycle actions | the board |
+| Costs | estimates at OpenRouter prices by agent, feature and model; cost OpenCode and Langfuse report | opencode service, OpenRouter price list, Langfuse |
+| Plan | roadmaps, timeline, critical path, what-if forecast | `docs/roadmap/*.md` `Depends on` column |
 | History | searchable records across active and archived changes | stage reports, thread summaries, runner checkpoints and operator requests |
-| Project plan | roadmaps, timeline, critical path, what-if forecast | `docs/roadmap/*.md` `Depends on` column |
-| Threads | conversations and reviews, reply and lifecycle actions | the board |
-| Agents | live and historical sessions per role, tokens, run controls | opencode service, gate ledger, Langfuse |
-| Insights | stage performance, tokens and cost estimates, trace waterfalls, review lessons | logs, opencode, Langfuse, local lesson records |
+| Insights | stage performance, the Costs view, trace waterfalls, review lessons | logs, opencode, Langfuse, local lesson records |
 
-**Overview** lists each open runner, including simultaneous agents on one change. Only fresh runners reporting `running` count as active. A change without a fresh runner shows its last report. Use **Agents** for OpenCode sessions outside the gate.
+**Home** answers three questions in order: which agents are working, what needs you, and how far each started feature is. A failed run that offers Retry and every paused run appear under **Needs you** with their buttons.
+
+**Threads** lists one channel per feature on the left. Below each channel are the steps its threads were posted for (`plan`, `build`, `test` and so on), or `general` when a thread names no step. Threads without a feature are in `# project`. The discussion shows who wrote each message, for whom, when, and for which step, task or files. Open a thread to reply or change its status.
 
 **History** orders records newest first, 50 per page. Search by change ID, stage, agent or status and filter by record type or change. Each thread and runner contributes its latest snapshot. Open the row to inspect replies or controls. Individual stage reports and operator requests remain separate records.
+
+## Current or stale
+
+Every feature, agent, run, session and thread shows its last recorded activity. Stale items fold away below the current ones.
+
+| Label | Rule |
+|---|---|
+| Working now | The run reported in within the last minute, or OpenCode shows its session running. A long task stays here. |
+| Waiting for you | Paused, `BLOCKED`, offering Retry, waiting for integration, or an open thread you can act on. Never counted as stale. |
+| Active | Quiet, but within the limits below. |
+| Stale | Nothing running, and no contact for over 15 minutes (runs) or no activity for over 24 hours (features, threads and sessions). |
+| Unknown | No time was recorded, or a running session may belong to a silent run but names no feature. |
+
+A feature's last activity is the newest of its stage reports, director status, runs, sessions, threads, reservation and the last commit in its own checkout. Parked and unstarted features are listed separately. While OpenCode is unavailable, a run that stopped reporting can look stale although its session still works.
 
 ## Review lessons
 
@@ -47,7 +64,17 @@ The optional `Writes` column lists comma-separated relative files or directory p
 
 ## Agents and token usage
 
-The Agents view and the Tokens & cost section of Insights read your local opencode service (`opencode api …`) for sessions that belong to this repository: role, model, state, timestamps and input/output/reasoning/cache token counters. Prompts and titles are never read into the dashboard. Counters are session lifetime totals; they aren't invoices. A reported cost of `$0` usually means the provider has no price configured. Enter per-model rates (USD per million tokens) to see labeled estimates; rates stay in your browser.
+The Home, Agents and Costs views read your local opencode service (`opencode api …`) for sessions that belong to this repository: role, model, state, timestamps and input/output/reasoning/cache token counters. Prompts and titles are never read into the dashboard. Counters are session lifetime totals; they aren't invoices. A reported cost of `$0` usually means the provider has no price configured.
+
+### Estimated cost
+
+Estimates multiply each session's tokens by the price OpenRouter lists for its model. Input, output, reasoning, cache read and cache write are priced separately.
+
+- A model gets a price only when its name matches exactly one OpenRouter model. Otherwise it shows **No price** and is left out of the total, which then ends in `+`. The same applies when OpenRouter lists no price for a token type the session used.
+- Under **Costs → By model → Use my own prices** you can enter other prices. They replace OpenRouter's for that model and stay in your browser.
+- Estimates are not invoices. They leave out web searches, discounts, subscriptions and the higher prices some models charge for very long prompts.
+
+The dashboard server downloads the public list from `https://openrouter.ai/api/v1/models` at most once a day, when a view that shows costs is open. The request carries no key and no project data. The last list is kept in `.factory/state/openrouter-prices.json`, so estimates also work offline.
 
 ## Operator controls
 
@@ -61,4 +88,5 @@ Pause, Resume and Retry work only on runs registered by a factory session that f
 | Pause, Resume and Retry are missing | Run `software-factory supervise`, or have the director run `gate watch` for the run |
 | Agents shows "OpenCode service unavailable" | `opencode service status` |
 | Insights shows "Langfuse unavailable" | `software-factory telemetry check` |
+| Costs shows "No price" for every model | allow this computer to reach `openrouter.ai`, or enter your own prices |
 | "Session expired" | reload the page |

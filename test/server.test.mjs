@@ -42,7 +42,7 @@ test('Cross-worktree writes, review permissions and conditional reads', async (t
       );
     }
   }
-  const server = board(base);
+  const server = board(base, undefined, undefined, undefined, async () => ({ models: [], asOf: null, stale: true }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
   const url = `http://127.0.0.1:${server.address().port}`;
@@ -87,6 +87,11 @@ test('Cross-worktree writes, review permissions and conditional reads', async (t
   assert.ok(!JSON.parse(cli('threads', '--open', '--json')).some((t) => t.id === 'm-1415'));
   assert.match(cli('show', 'm-1415'), /closed/);
   assert.match(cli('list', '--open'), /m-0301/);
+  const { threads } = await (await get('conversations?keys=' + m.key + ',missing')).json();
+  assert.deepEqual(threads.map((t) => t.key), [m.key]);
+  assert.equal(threads[0].items.at(-1).body, 'Second only');
+  assert.equal((await fetch(url + '/api/conversations?keys=' + m.key)).status, 401);
+  assert.equal((await (await get('prices')).json()).asOf, null);
   for (const route of ['board', 'kanban', 'plan', 'thread?key=' + m.key]) assert.equal((await get(route)).status, 200);
 });
 

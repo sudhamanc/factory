@@ -10,11 +10,12 @@ import { hash, reader, sources } from './state.mjs';
 import { gate } from './control.mjs';
 import { provider } from './telemetry.mjs';
 import { activityProvider } from './activity.mjs';
+import { priceProvider } from './prices.mjs';
 
 const dir = import.meta.dirname;
 const CLI = join(PACKAGE_ROOT, 'bin', 'software-factory.mjs');
 const html = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const assets = new Map(['app.mjs', 'plan.mjs', 'metrics.mjs', 'style.css'].map((f) => ['/' + f, f]));
+const assets = new Map(['app.mjs', 'plan.mjs', 'metrics.mjs', 'freshness.mjs', 'style.css'].map((f) => ['/' + f, f]));
 const problem = (status, message) => Object.assign(Error(message), { status });
 async function write(base, config, data, route, b) {
   const root = (await sources(base)).find((r) => r.key === b.source);
@@ -70,6 +71,7 @@ export function board(
   config = loadConfig(base),
   telemetry = provider(config),
   activity = activityProvider(base),
+  prices = priceProvider(join(base, config.paths.state)),
 ) {
   const controls = gate(join(base, config.paths.state), config.loops),
     read = reader(base, config.paths, config.parallel?.features),
@@ -181,6 +183,7 @@ export function board(
         );
         return send(200, { items, asOf: Date.now() });
       }
+      if (route === 'prices') return send(200, await prices());
       const { data, view, etag } = await snapshot();
       if (route === 'snapshot') {
         res.setHeader('ETag', etag);
@@ -193,6 +196,10 @@ export function board(
       if (route === 'thread') {
         const t = data.threads.find((t) => t.key === url.searchParams.get('key'));
         if (t) return send(200, t);
+      }
+      if (route === 'conversations') {
+        const keys = new Set((url.searchParams.get('keys') || '').split(',').slice(0, 20));
+        return send(200, { threads: data.threads.filter((t) => keys.has(t.key)) });
       }
       if (route === 'activity') {
         const report = await activity(new Set(data.cards.map((c) => c.id)));

@@ -7,7 +7,7 @@ import { statusOf, isActionable, addressedTo } from '../cli/board.mjs';
 import { rows } from './plan.mjs';
 import { features } from '../dispatch.mjs';
 import { reservations } from '../cli/dispatch.mjs';
-import { parkedChanges } from '../cli/park.mjs';
+import { parkedList } from '../cli/park.mjs';
 
 const exec = promisify(execFile);
 export const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24);
@@ -86,6 +86,8 @@ function conversations(roots, warnings) {
         human: items.some(
           (m) => actionable(m) && (m.author === 'human' || m.owner === 'human' || addressedTo(m, 'human')),
         ),
+        // Only what the person can act on now. A message they raised and someone else must fix is not theirs.
+        yours: items.some((m) => actionable(m) && transitions(m, root).length > 0),
         items: items.map((m) => ({ ...m, status: statusOf(m), actions: transitions(m, root) })),
       });
     }
@@ -94,7 +96,7 @@ function conversations(roots, warnings) {
   return [...groups.values()].sort((a, b) => b.ts.localeCompare(a.ts));
 }
 
-export function project(roots, warnings = [], claims = [], limit = undefined, parked = new Set()) {
+export function project(roots, warnings = [], claims = [], limit = undefined, parked = new Map()) {
   const threads = conversations(roots, warnings),
     cards = new Map(),
     files = new Map();
@@ -132,7 +134,7 @@ export function project(roots, warnings = [], claims = [], limit = undefined, pa
   const tracks = [...files.values()];
   const archived = new Set(), active = new Set();
   for (const card of cards.values()) (card.archived ? archived : active).add(card.id);
-  const queue = features(tracks, undefined, { claims, archived, active, limit, parked });
+  const queue = features(tracks, undefined, { claims, archived, active, limit, parked: new Set(parked.keys()) });
   const waiting = new Map(queue.waiting.map((item) => [item.id, item.reason]));
   for (const t of tracks)
     for (const r of t.changes) {
@@ -173,7 +175,10 @@ export function project(roots, warnings = [], claims = [], limit = undefined, pa
     if (c.archived) c.state = 'Archived';
     else if (newer && /final (?:test|verification)|re-verification pending/i.test(f.subject)) c.state = 'Verifying';
     else if (/^(BLOCKED|FAIL)/.test(c.status) && !resumed) c.state = 'Blocked';
-    else if (parked.has(c.id)) c.state = 'Parked';
+    else if (parked.has(c.id)) {
+      c.state = 'Parked';
+      c.parked = parked.get(c.id);
+    }
     else if (c.roadmapStatus === 'blocked') c.state = 'Blocked';
     else if (c.reservation || active.has(c.id) || c.ts || c.derived || resumed || /^(in-progress|review|integrating)/i.test(c.roadmapStatus)) c.state = 'In progress';
     else if (c.issue || !c.track || c.roadmapStatus === 'done') c.state = 'Check evidence';
@@ -271,6 +276,6 @@ export function reader(base, paths, limit = undefined) {
         }
     }
     for (const k of cache.keys()) if (!used.has(k)) cache.delete(k);
-    return project(roots, warnings, reservations(base, paths), limit, parkedChanges(base, paths));
+    return project(roots, warnings, reservations(base, paths), limit, new Map(parkedList(base, paths).map((r) => [String(r.id), { time: r.time, reason: r.reason }])));
   };
 }
