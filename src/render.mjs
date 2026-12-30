@@ -61,6 +61,9 @@ function globs(list) {
   return [...out];
 }
 
+// Output that OpenCode saves outside the project and tells agents to read.
+const OPENCODE_OUTPUT = ['*/opencode/shell/*', '*/opencode/tool-output/*', '*/T/opencode/*', '/tmp/opencode/*'];
+
 const rule = (action, resource, effect) =>
   `  - action: ${JSON.stringify(action)}\n    resource: ${JSON.stringify(resource)}\n    effect: ${effect}`;
 
@@ -84,7 +87,7 @@ function recordScopes(role, config, change) {
   const { changes, roadmaps, docs } = config.paths;
   if (!change) {
     if (role === 'product-analyst') return [roadmaps + '/*.md', docs + '/requirements/*.md'];
-    if (role === 'factory') return [roadmaps + '/*.md'];
+    if (role === 'coordinator') return [roadmaps + '/*.md'];
     return role === 'solution-architect' ? [docs + '/architecture/brief.md'] : [];
   }
   const base = changes + '/' + change + '/';
@@ -142,6 +145,24 @@ function deploymentRules(role, config) {
   return rules;
 }
 
+// The coordinator plans and starts work beside a person. Commands that start,
+// stop or re-model features show that person a prompt. The rest stays with the
+// feature's director or with the person's own terminal.
+function coordinatorRules(config) {
+  const rules = [];
+  for (const cli of new Set(['software-factory', config.cli])) {
+    const add = (action, effect) => rules.push(rule('shell', `${cli} ${action}`, effect));
+    for (const action of ['assign', 'feature', 'sync', 'init', 'log --change', 'validation digest', 'evidence', 'lessons', 'intake confirm', 'supervise', 'dispatch *--build', 'dispatch *--verify']) {
+      add(action, 'deny');
+      add(action + ' *', 'deny');
+    }
+    for (const action of ['assign intake *', 'lessons save', 'supervise --once', 'supervise --once *', 'sync --check']) add(action, 'allow');
+    for (const action of ['launch *', 'supervise --background*', 'supervise --continue *', 'supervise --stop', 'park *', 'model set *', 'model reset *']) add(action, 'ask');
+    add('park --list', 'allow');
+  }
+  return rules;
+}
+
 export function permissions(role, config, writes, change) {
   const rules = [];
   const { changes, roadmaps, docs, state, board } = config.paths;
@@ -150,8 +171,19 @@ export function permissions(role, config, writes, change) {
     for (const agent of ['explore', ...Object.keys(config.developers), ...CORE_ROLES]) {
       if (agent !== 'tech-writer' || config.stages.docs) rules.push(rule('subagent', agent, 'allow'));
     }
+  } else if (role === 'coordinator') {
+    rules.push(rule('subagent', '*', 'deny'));
+    for (const agent of ['explore', 'product-analyst', 'solution-architect']) rules.push(rule('subagent', agent, 'allow'));
   } else {
     rules.push(rule('question', '*', 'deny'), rule('subagent', '*', 'deny'));
+  }
+  // Nobody watches these agents, so an outside folder is refused instead of
+  // asked. OpenCode also takes `cd a && cd ..` for one. A person is present in
+  // the coordinator, so its prompts can be answered.
+  if (config.autoApprove && role !== 'coordinator') {
+    rules.push(rule('external_directory', '*', 'deny'));
+    for (const dir of [...OPENCODE_OUTPUT, ...config.externalDirectories.map((d) => d.replace(/\/?\**$/, '') + '/*')])
+      rules.push(rule('external_directory', dir, 'allow'));
   }
   rules.push(rule('edit', '*', 'deny'));
   for (const scope of globs(writes)) rules.push(rule('edit', scope, 'allow'));
@@ -178,9 +210,10 @@ export function permissions(role, config, writes, change) {
     for (const action of ['threads', 'show', 'reply', 'post', 'verify', 'close'])
       rules.push(rule('shell', config.cli + ' board ' + action + ' *', 'allow'));
   }
-  if (role !== 'factory') {
+  if (role === 'coordinator') rules.push(...coordinatorRules(config));
+  else if (role !== 'factory') {
     for (const cli of new Set(['software-factory', config.cli])) {
-      for (const action of ['log', 'gate', 'handoff', 'evidence', 'validation', 'lessons', 'sync', 'init', 'diagnose', 'intake', 'assign', 'feature', 'launch', 'supervise', 'park']) {
+      for (const action of ['log', 'gate', 'handoff', 'evidence', 'validation', 'lessons', 'sync', 'init', 'diagnose', 'intake', 'assign', 'feature', 'launch', 'supervise', 'park', 'model']) {
         const command = cli + ' ' + action;
         rules.push(rule('shell', command, 'deny'), rule('shell', command + ' *', 'deny'));
       }
@@ -201,15 +234,18 @@ export function permissions(role, config, writes, change) {
       rules.push(rule('shell', cli + ' lessons *', 'deny'), rule('shell', cli + ' lessons save', 'allow'));
       // Only a person confirms intake, from their own terminal.
       rules.push(rule('shell', cli + ' intake confirm', 'deny'), rule('shell', cli + ' intake confirm *', 'deny'));
-      // A person opens feature sessions. The command starts an interactive terminal.
-      for (const action of ['feature', 'launch', 'supervise']) rules.push(rule('shell', cli + ' ' + action + ' *', 'deny'));
+      // The coordinator and the person beside it start features and choose the model.
+      for (const action of ['feature', 'launch', 'supervise', 'model', 'park']) rules.push(rule('shell', cli + ' ' + action + ' *', 'deny'));
+      for (const flag of ['--claim', '--release']) rules.push(rule('shell', cli + ' dispatch *' + flag + '*', 'deny'));
     }
   }
   // Only a person accepts a spec. The command also needs a terminal. The leading
   // wildcard covers a path, `npx` or a variable before the name.
   for (const cli of new Set(['software-factory', config.cli, 'software-factory.mjs']))
     rules.push(rule('shell', '*' + cli + ' validation accept*', 'deny'));
-  for (const cmd of guarded) rules.push(rule('shell', cmd, role !== 'factory' ? 'deny' : config.autoApprove ? 'allow' : 'ask'));
+  // The coordinator commits its roadmap and the model setting. It never merges.
+  const allowed = (cmd) => role === 'factory' || (role === 'coordinator' && /^git (?:commit|push)\b/.test(cmd));
+  for (const cmd of guarded) rules.push(rule('shell', cmd, !allowed(cmd) ? 'deny' : config.autoApprove ? 'allow' : 'ask'));
   if (config.autoApprove) for (const cmd of [...DELETIONS, ...BYPASSES]) rules.push(rule('shell', cmd, 'deny'));
   for (const d of config.deny) rules.push(rule('shell', d, 'deny'));
   return rules.join('\n');
@@ -348,6 +384,7 @@ export function render(root, config, /** @type {{ change?: string }} */ { change
 
   const files = new Map();
   files.set('agents/factory.md', document('factory.md', 'factory', config, roleVars('factory'), []));
+  files.set('agents/coordinator.md', document('coordinator.md', 'coordinator', config, roleVars('coordinator'), []));
   developers.forEach(([id, d], i) => {
     const vars = {
       ...roleVars(id, d, 'developer'),

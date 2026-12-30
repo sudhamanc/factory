@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { hash } from './state.mjs';
 
 const exec = promisify(execFile);
+// The agents a person talks to. Every other factory session has one as its ancestor.
+const LEADS = new Set(['factory', 'coordinator']);
 const numeric = (n) => (Number.isFinite(n) && n >= 0 ? n : null);
 const identifier = (s) => typeof s === 'string' && /^[\w.:/-]{1,120}$/.test(s);
 
@@ -20,11 +22,11 @@ export function summarize(rows, active, roles, changes) {
   for (const s of sessions.values()) {
     const parents = new Set();
     let ancestor = s;
-    while (ancestor && ancestor.agent !== 'factory' && !parents.has(ancestor.id)) {
+    while (ancestor && !LEADS.has(ancestor.agent) && !parents.has(ancestor.id)) {
       parents.add(ancestor.id);
       ancestor = sessions.get(ancestor.parentID);
     }
-    const factory = ancestor?.agent === 'factory';
+    const factory = LEADS.has(ancestor?.agent);
     if (!factory && !roles.has(s.agent)) continue;
     const matches = [
       ...new Set((s.title?.match(/[a-z][a-z0-9]+(?:-[a-z0-9]+)+/g) || []).filter((id) => changes.has(id))),
@@ -45,7 +47,7 @@ export function summarize(rows, active, roles, changes) {
     results.push({
       key: hash(s.id),
       role: identifier(s.agent) ? s.agent : 'unassigned',
-      scope: s.agent === 'factory' ? 'Supervisor' : factory ? 'Factory child' : 'Specialist',
+      scope: LEADS.has(s.agent) ? 'Supervisor' : factory ? 'Factory child' : 'Specialist',
       model: identifier(model?.providerID) && identifier(model?.id) ? `${model.providerID}/${model.id}` : 'unknown',
       change: matches.length === 1 ? matches[0] : null,
       state,

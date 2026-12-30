@@ -58,7 +58,7 @@ Track proposed changes in \`${config.paths.changes}\` and feature plans in \`${c
 }
 
 const openSpecSkills = ['openspec-propose', 'openspec-archive-change'];
-const practiceSkills = (config) => [...new Set(['factory', ...roleIds(config)].flatMap((role) => practicesFor(config, role)))];
+const practiceSkills = (config) => [...new Set(['factory', 'coordinator', ...roleIds(config)].flatMap((role) => practicesFor(config, role)))];
 
 /** Skills every feature checkout must contain. */
 export const requiredSkills = (config) => [...openSpecSkills, 'architecture-brief', ...practiceSkills(config)];

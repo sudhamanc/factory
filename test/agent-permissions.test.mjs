@@ -161,7 +161,7 @@ test('the validator cannot author specifications, delegate, edit profiles or sub
   assert.equal(effect(scoped, 'factory', 'shell', 'software-factory lessons save'), 'allow');
   assert.equal(effect(scoped, 'factory', 'shell', 'software-factory feature start add-export'), 'deny');
   assert.equal(effect(scoped, 'backend-developer', 'shell', 'software-factory lessons save'), 'deny');
-  assert.equal([...files(cfg).keys()].filter(f => f.startsWith('agents/')).length, 13);
+  assert.equal([...files(cfg).keys()].filter(f => f.startsWith('agents/')).length, 14);
   assert.match(prompt(scoped, role), /counterexample/);
   assert.match(prompt(scoped, 'factory'), /validation check/);
   assert.match(prompt(scoped, 'test-engineer'), /validationRun/);
@@ -210,4 +210,47 @@ test('custom paths move default write permissions and preserve explicit override
   assert.equal(effect(agents, 'test-engineer', 'edit', 'qa/coverage.js'), 'allow');
   cfg.roles['tech-writer'].writes = ['handbook/**'];
   assert.deepEqual(roleWrites(cfg, 'tech-writer'), ['handbook/**']);
+});
+
+test('the coordinator plans and starts work but cannot build, approve, merge or deploy it', () => {
+  const agents = files(configured());
+  const lead = 'coordinator';
+  const shell = (command) => effect(agents, lead, 'shell', 'software-factory ' + command);
+  assert.equal(effect(agents, lead, 'edit', 'docs/roadmap/launch.md'), 'allow');
+  for (const file of ['src/main.js', 'docs/requirements/x.md', 'openspec/changes/add-x/proposal.md', 'openspec/specs/x/spec.md', '.factory/config.json', '.opencode/agents/factory.md'])
+    assert.equal(effect(agents, lead, 'edit', file), 'deny', file);
+  for (const agent of ['explore', 'product-analyst', 'solution-architect']) assert.equal(effect(agents, lead, 'subagent', agent), 'allow');
+  for (const agent of ['backend-developer', 'code-reviewer', 'spec-validator', 'factory']) assert.equal(effect(agents, lead, 'subagent', agent), 'deny');
+  for (const command of ['assign add-x build backend-developer 1.1', 'feature start add-x', 'validation accept add-x', 'intake confirm docs/requirements/x.md', 'log --change add-x',
+    'sync', 'sync --change add-x', 'evidence check add-x', 'supervise', 'supervise --interval 5', 'dispatch launch --verify add-x abc', 'lessons list'])
+    assert.equal(shell(command), 'deny', command);
+  // These start, stop or re-model features, so the person beside it decides.
+  for (const command of ['launch launch --background', 'supervise --background', 'supervise --continue launch --background', 'supervise --stop', 'model set a/b', 'model reset add-x', 'park add-x'])
+    assert.equal(shell(command), 'ask', command);
+  for (const command of ['model --json', 'model list', 'supervise --once', 'supervise --once --json', 'dispatch launch --check', 'assign intake scope product-analyst', 'park --list', 'handoff x --record'])
+    assert.notEqual(shell(command) ?? 'allow', 'ask', command);
+  for (const command of ['git merge x', 'git rebase main', 'git worktree add ../x', 'gh pr create', 'gh pr merge 7', 'git push --force', configured().deployment.deploy, configured().deployment.teardown])
+    assert.equal(effect(agents, lead, 'shell', command), 'deny', command);
+  assert.equal(effect(agents, lead, 'shell', 'git commit -m "Plan"'), 'allow');
+  assert.equal(effect(files({ ...DEFAULTS, autoApprove: false }), lead, 'shell', 'git push'), 'ask');
+  // The director no longer plans, and no other agent starts features or picks the model.
+  assert.equal(effect(agents, 'factory', 'edit', 'docs/roadmap/launch.md'), 'deny');
+  for (const role of ['factory', 'backend-developer'])
+    for (const command of ['launch launch', 'model set a/b', 'supervise --background', 'dispatch launch --claim'])
+      assert.equal(effect(agents, role, 'shell', 'software-factory ' + command), 'deny', role + ' ' + command);
+});
+
+test('unattended agents are refused outside folders at once, except where OpenCode saves output', () => {
+  const agents = files({ ...DEFAULTS, externalDirectories: ['/srv/shared', '~/data/**'] }, 'add-export');
+  const outside = (role, path, set = agents) => effect(set, role, 'external_directory', path);
+  for (const role of ['factory', 'backend-developer', 'test-engineer', 'spec-validator']) {
+    assert.equal(outside(role, '/Users/a/project-worktrees/*'), 'deny');
+    for (const path of ['/Users/a/.local/share/opencode/shell/ab/x.out', '/Users/a/.local/share/opencode/tool-output/x', '/private/var/folders/x/T/opencode/y', '/srv/shared/a', '~/data/x'])
+      assert.equal(outside(role, path), 'allow', path);
+  }
+  // A person can answer the coordinator, and asked for every prompt without autoApprove.
+  assert.equal(outside('coordinator', '/etc/x'), undefined);
+  assert.equal(outside('factory', '/etc/x', files({ ...DEFAULTS, autoApprove: false })), undefined);
+  for (const bad of [['/'], ['*'], ['../x'], ['~/'], 'x']) assert.throws(() => validate({ ...DEFAULTS, externalDirectories: bad }), /externalDirectories/, String(bad));
+  for (const role of ['factory', 'backend-developer', 'coordinator']) assert.match(prompt(agents, role), /Never use `cd \.\.`/);
 });

@@ -1,6 +1,6 @@
 # Software Factory
 
-Turn a requirement into a set of reviewed, tested features in [OpenCode](https://opencode.ai/docs/). The Factory director coordinates specialist agents, tracks each feature as an OpenSpec change, and shows current and past work on a local dashboard. Every role works under bundled engineering practices: test-first builds, root-cause debugging, verification before any claim and evidence-based responses to review. The handoff check requires test-first and root-cause evidence on every build.
+Turn a requirement into a set of reviewed, tested features in [OpenCode](https://opencode.ai/docs/). You talk to one agent, the coordinator, about questions, problems and ideas. It plans the work, and a Factory director then runs each feature unattended: it coordinates specialist agents, tracks the feature as an OpenSpec change, and shows current and past work on a local dashboard. Every role works under bundled engineering practices: test-first builds, root-cause debugging, verification before any claim and evidence-based responses to review. The handoff check requires test-first and root-cause evidence on every build.
 
 ```mermaid
 flowchart TD
@@ -47,10 +47,10 @@ This is the path from your requirement to merged code. **Yellow boxes marked YOU
 ```mermaid
 flowchart TD
     accTitle: Agent handoff workflow and human stops
-    accDescr: You give a requirement. The analyst splits it into features and you launch them. For each feature the analyst writes a spec, the validator checks it, the architect and designer design it, the planner writes tasks, you optionally approve the plan, developers build, the writer documents, the tester tests, and two reviewers review. Failures return to the owner until the fix limit, when you decide. You optionally approve the merge, then the director merges. If features remain, you launch again.
-    begin(["START"]) --> ask[/"<b>YOU</b><br/>Write the requirement, run /factory"/]
+    accDescr: You give the coordinator a requirement. The analyst splits it into features and you approve starting them. For each feature the analyst writes a spec, the validator checks it, the architect and designer design it, the planner writes tasks, you optionally approve the plan, developers build, the writer documents, the tester tests, and two reviewers review. Failures return to the owner until the fix limit, when you decide. You optionally approve the merge, then the director merges. If features remain, the next ones are launched.
+    begin(["START"]) --> ask[/"<b>YOU</b><br/>Tell the coordinator what you need"/]
     ask --> scope["<b>Analyst</b><br/>Split it into features"]
-    scope --> launch[/"<b>YOU</b><br/>Run software-factory launch"/]
+    scope --> launch[/"<b>YOU</b><br/>Approve the launch"/]
     launch -->|"for each ready feature"| spec["<b>Analyst</b><br/>Write the spec"]
     spec --> valid{"<b>Validator</b><br/>Does it match<br/>your intent?"}
     valid -->|No| spec
@@ -87,8 +87,9 @@ flowchart TD
 
 | Where you are needed | When it applies |
 |---|---|
-| Write the requirement | Always. [`/factory-intake`](#requirements-intake) can interview you and draft it, and you then confirm the document. |
-| Run `software-factory launch` | Always in a Git project, and again when merged work unblocks more features. Without Git, the director works on one feature at a time and skips this step. |
+| Tell the coordinator what you need | Always, in your own words. [`/factory`](#4-start-the-first-run) does the same. [`/factory-intake`](#requirements-intake) can interview you and draft it, and you then confirm the document. |
+| Choose the factory's model | Once per project. The coordinator asks before the first feature starts. [Change it](docs/configuration.md#the-factorys-model) at any time. |
+| Approve the launch | In a Git project, when the coordinator asks to run `software-factory launch`, and again when merged work unblocks more features. With [`--continue`](docs/how-it-works.md#continuing-between-features) you approve it once. Without Git, you work on one feature at a time and skip this step. |
 | Answer a blocking question | Whenever any agent is blocked or a [fix limit](docs/configuration.md#other-settings) is reached. Work resumes from the same step with your answer. |
 | Accept a spec the validator refused | Only if you disagree with the validator. Run [`software-factory validation accept <id>`](docs/how-it-works.md#accepting-a-spec-yourself) in your terminal, or let the analyst correct the spec. |
 | Approve the plan | Only with `--checkpoint plan`. |
@@ -102,7 +103,7 @@ The CLI starts director sessions in OpenCode, and agents call the same CLI to cl
 ```mermaid
 flowchart TD
     accTitle: Software Factory architecture
-    accDescr: You run the software-factory CLI and the /factory command in OpenCode. The CLI generates agents and skills, claims features and starts one director session per feature. The director hands work to specialists and uses the CLI to claim work, register assignments and record reports. The CLI checks the evidence and keeps records in the target project. The local dashboard reads those records, OpenCode sessions and optional Langfuse traces, and saves replies and run controls.
+    accDescr: You run the software-factory CLI and talk to the coordinator agent in OpenCode. The coordinator plans features and launches them. The CLI generates agents and skills, claims features and starts one director session per feature. The director hands work to specialists and uses the CLI to claim work, register assignments and record reports. The CLI checks the evidence and keeps records in the target project. The local dashboard reads those records, OpenCode sessions and optional Langfuse traces, and saves replies and run controls.
     you(["You"])
 
     subgraph start["CLI · set up and start"]
@@ -111,6 +112,7 @@ flowchart TD
     end
 
     subgraph opencode["OpenCode"]
+        lead["<b>Coordinator</b><br/>coordinator.md"]
         director["<b>Factory director</b><br/>factory.md"]
         specialists["<b>Specialist agents</b><br/>templates/agents"]
         plugin["<b>Tracing plugin</b><br/>plugin/index.ts"]
@@ -134,8 +136,8 @@ flowchart TD
     langfuse{{"<b>Langfuse</b><br/>optional"}}
 
     you -->|"init, sync"| setup
-    you -->|launch| launch
-    you -->|"/factory"| director
+    you -->|"questions, ideas, /factory"| lead
+    lead -->|"launch, with your approval"| launch
     setup -->|generates| prompts
     launch -->|claims| dispatch
     launch -->|"starts one per feature"| director
@@ -275,7 +277,9 @@ If `openspec/` already exists, Factory checks for the required skills without re
 
 ### Agent collaboration
 
-**`/factory` selects the director, [`factory`](templates/agents/factory.md).** It launches specialists, checks their work, updates completed tasks and asks the human for blocking decisions and any approval the project requires. Specialists report back to the director. They use board threads to resolve questions with each other. The arrows below show the order of work for one feature.
+**You talk to the [`coordinator`](templates/agents/coordinator.md).** It answers questions, investigates problems, keeps the roadmap and starts features. It cannot write product code or specs, merge or deploy.
+
+**Each feature has its own director, [`factory`](templates/agents/factory.md).** It launches specialists, checks their work, updates completed tasks and asks the human for blocking decisions and any approval the project requires. Specialists report back to the director. They use board threads to resolve questions with each other. The arrows below show the order of work for one feature.
 
 ```mermaid
 flowchart TD
@@ -313,7 +317,7 @@ flowchart TD
     class validator,threat,test,code,security,verdict,repair gate
 ```
 
-The default `fullstack` preset generates **13 agent definitions**. The director selects from ten core specialists and two developer roles. The `single` preset generates **12** by replacing the two developers with `software-engineer`. These counts describe the available roles. The director launches only the roles a feature needs and can run separate sessions of the same role on independent tasks.
+The default `fullstack` preset generates **14 agent definitions**: the coordinator, the director and twelve specialists. The director selects from ten core specialists and two developer roles. The `single` preset generates **13** by replacing the two developers with `software-engineer`. These counts describe the available roles. The director launches only the roles a feature needs and can run separate sessions of the same role on independent tasks.
 
 #### Who owns each decision
 
@@ -471,17 +475,17 @@ Open [localhost:4711](http://localhost:4711). The dashboard is optional. Home sh
 opencode
 ```
 
-Inside OpenCode, use `/connect` if a provider is not configured. Select a provider and follow its sign-in prompts. Enter the following request in OpenCode, replacing the example with your own requirement for an existing project.
+Inside OpenCode, use `/connect` if a provider is not configured. Select a provider and follow its sign-in prompts. Choose the `coordinator` agent and a strong model for this conversation. The factory's own model is separate and can be cheaper. Then ask anything, or enter the following request in OpenCode, replacing the example with your own requirement for an existing project.
 
 ```text
 /factory Use the Expected behavior section of README.md. Build two independent text utilities in separate modules. One counts words and returns zero for blank input. The other creates lowercase URL slugs and collapses repeated spaces into one hyphen. Include tests for each. --checkpoint plan
 ```
 
-The command selects the Factory director. The first run proceeds through these checkpoints.
+The command selects the coordinator. The first run proceeds through these checkpoints.
 
 1. **Architecture.** The solution architect uses the `architecture-brief` skill to establish `docs/architecture/brief.md`. Review the assumptions and constraints.
-2. **Scope.** The analyst writes a roadmap under `docs/roadmap/` with feature IDs, acceptance criteria, dependencies and expected write paths. The director reserves independent work and runs up to eight agents at once by default.
-3. **Git.** Commits, pushes, merges and a configured deployment run without prompts once their gates pass, and deleting commands are refused. Set [`autoApprove`](docs/configuration.md#automatic-approval) to `false` to review each one. A fresh repository needs its first commit before Git can create feature worktrees. Include the reviewed setup files, the skills in `.opencode/skills/` and `.agents/skills/`, the brief and the roadmap. Exclude `.factory/state/`, secrets and unrelated edits. Then run `software-factory launch <roadmap>` in a terminal. It claims the ready features, starts a director for each in its own worktree and [shows which ones need you](docs/how-it-works.md#supervising-features). Run it again after you release merged features.
+2. **Scope.** The analyst writes a roadmap under `docs/roadmap/` with feature IDs, acceptance criteria, dependencies and expected write paths. Up to eight agents run at once by default. Before the first feature, the coordinator asks which model the factory should use and saves it.
+3. **Git.** Commits, pushes, merges and a configured deployment run without prompts once their gates pass, and deleting commands are refused. Set [`autoApprove`](docs/configuration.md#automatic-approval) to `false` to review each one. A fresh repository needs its first commit before Git can create feature worktrees. Include the reviewed setup files, the skills in `.opencode/skills/` and `.agents/skills/`, the brief and the roadmap. Exclude `.factory/state/`, secrets and unrelated edits. The coordinator then asks to run `software-factory launch <roadmap> --background`. You can also run it in a terminal. It claims the ready features, starts a director for each in its own worktree and [shows which ones need you](docs/how-it-works.md#supervising-features). After a merge the coordinator releases the feature and launches again, or [`--continue`](docs/how-it-works.md#continuing-between-features) does both.
 4. **Independent validation.** The validator looks for a case that satisfies the proposal but fails the intended outcome. Insufficient evidence pauses that feature. Other independent features can proceed.
 5. **Plan review.** `--checkpoint plan` pauses before implementation. In a Git project, add it to `software-factory launch <roadmap>` or `feature start <id>` too, because each feature has its own director. The director then asks you to approve its plan. Review the proposal, design, task owners, file scopes and checks in `openspec/changes/<id>/` of that worktree.
 
@@ -663,15 +667,19 @@ printf '%s\n' '{"reason":"The original conclusion was reversed"}' | software-fac
 | Inspect active changes and blockers | OpenCode | `/factory-status` |
 | Preview dependencies, reservations and waiting reasons | Terminal | `software-factory dispatch text-tools` |
 | Find rows that keep features from running in parallel | Terminal | `software-factory dispatch text-tools --check` |
-| Continue interrupted work | OpenCode | `/factory-resume text-tools` |
+| Ask how things are going | OpenCode, `coordinator` agent | “What is waiting for me?” |
+| Continue one interrupted feature | OpenCode, in its checkout | `/factory-resume add-slugs` |
 | Claim and start every ready feature | Terminal | `software-factory launch text-tools` |
 | Watch features and resume idle directors | Terminal | `software-factory supervise` |
+| Watch without a terminal, and stop | Terminal | `software-factory supervise --background`, `supervise --stop` |
+| Release merged features and start the next ones | Terminal | `software-factory supervise --continue text-tools` |
+| Show or change the factory's model | Terminal | `software-factory model`, `model set <provider/model#variant>` |
 | See once what each feature waits for | Terminal | `software-factory supervise --once` |
 | Set an old change aside | Terminal | `software-factory park add-slugs` |
 | Start or reopen one reserved feature | Terminal | `software-factory feature start add-slugs` |
 | Find out why a change looped, stalled or took long | OpenCode | `/factory-diagnose add-slugs The test stage failed three times` |
 
-Replace `text-tools` with the actual roadmap filename without `.md`. Resume also accepts a change ID. Reservations survive interruptions. Resume the existing work before starting another run for the same requirement.
+Replace `text-tools` with the actual roadmap filename without `.md`. Reservations survive interruptions. Resume the existing work before starting another run for the same requirement.
 
 ### Diagnose a run
 

@@ -34,7 +34,10 @@ function setup(t) {
     const input = Object.assign(new PassThrough(), { isTTY: true }), output = Object.assign(new PassThrough(), { isTTY: true });
     input.write(answer + '\n');
     await acceptValidation([change, ...args], { input, output, start: root });
-    return String(output.read());
+    // Newer Node versions return one chunk per read().
+    let text = '';
+    for (let part; (part = output.read()) !== null;) text += part;
+    return text;
   };
   return { root, config, write, refuse, accept, check: () => requireValidation(root, config, change) };
 }

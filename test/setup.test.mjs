@@ -50,6 +50,7 @@ test('init adds a configured factory without unresolved placeholders', async (t)
   assert.deepEqual(await agents(root), [
     'backend-developer.md',
     'code-reviewer.md',
+    'coordinator.md',
     'delivery-planner.md',
     'devops-engineer.md',
     'factory.md',

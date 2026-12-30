@@ -236,8 +236,8 @@ export function doctor(start) {
   const opencodeConfig = ['opencode.jsonc', 'opencode.json', '.opencode/opencode.jsonc', '.opencode/opencode.json']
     .map((f) => join(root, f))
     .find(existsSync);
-  const defaultAgent = opencodeConfig && /"default_agent"\s*:\s*"factory"/.test(readFileSync(opencodeConfig, 'utf8'));
-  ok('factory is the default agent (optional)', !!defaultAgent, 'add "default_agent": "factory" to opencode.jsonc');
+  const defaultAgent = opencodeConfig && /"default_agent"\s*:\s*"(?:coordinator|factory)"/.test(readFileSync(opencodeConfig, 'utf8'));
+  ok('coordinator is the default agent (optional)', !!defaultAgent, 'add "default_agent": "coordinator" to opencode.jsonc');
   // Free text can be misread, so this only warns.
   const required = config.stages.deploy ? [] : deployRules(root, config);
   if (required.length)

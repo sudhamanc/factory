@@ -1,34 +1,31 @@
-// Watch every reserved feature from one terminal. A director stops silently when
-// a prompt waits in a session nobody has open, or when it ended its turn because
-// no agent slot was free. This shows the first and resumes the second.
-import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { posix } from 'node:path';
+// Watch every reserved feature. A director stops silently when a prompt waits in
+// a session nobody has open, or when it ended its turn because no agent slot was
+// free. This reports the first and resumes the second.
+import { execFile, spawn } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { loadConfig, project } from '../config.mjs';
+import { PACKAGE_ROOT, loadConfig, project } from '../config.mjs';
 import { readLink, worktrees } from '../coordinator.mjs';
 import { gate, working } from '../dashboard/control.mjs';
 import { parseLog } from '../dashboard/state.mjs';
+import { validName } from '../identity.mjs';
+import { advance } from './advance.mjs';
 import { reservations } from './dispatch.mjs';
 import { directors, sessionList } from './feature.mjs';
+import { opencode } from './model.mjs';
+import { notify } from './notify.mjs';
 import { parkedChanges } from './park.mjs';
 import { recordPath } from './records.mjs';
 
 const exec = promisify(execFile);
-const USAGE = 'Usage: supervise [--once [--json]] [--interval <seconds>]';
+const USAGE = 'Usage: supervise [--once [--json]] [--interval <seconds>] [--continue <roadmap> [--limit 1..16] [--checkpoint plan]] [--background] [--no-notify] | supervise --stop';
 const NUDGES = 3;
 // Longer than one `gate watch`. A slow test suite can also take this long, so it is only shown.
 const LONG = 20 * 60000;
 // These states wait for a person, so they ring the terminal bell once.
-const ATTENTION = new Set(['needs approval', 'needs an answer', 'held', 'blocked', 'needs you', 'not started', 'not linked', 'long command']);
-
-/** One request to the OpenCode background server. Throws when it is unreachable or refuses. */
-export async function opencode(method, path, body) {
-  const args = ['api', method, path, ...(body ? ['--data', JSON.stringify(body)] : [])];
-  const { stdout } = await exec('opencode', args, { timeout: 30000, maxBuffer: 16 * 1024 * 1024 });
-  return stdout.trim() ? JSON.parse(stdout).data : null;
-}
+const ATTENTION = new Set(['needs approval', 'needs an answer', 'held', 'blocked', 'needs you', 'not started', 'not linked', 'long command', 'quiet']);
 
 async function git(cwd, ...args) {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
@@ -68,9 +65,11 @@ export function classify(f) {
   if (f.held) return { state: 'held', detail: `paused run ${f.held}` };
   if ((f.active || f.agents) && f.long)
     return { state: 'long command', detail: `${f.long.minutes} min: ${f.long.command}. Open the session and stop it if it hangs` };
+  if ((f.active || f.agents) && f.quiet)
+    return { state: 'quiet', detail: `no activity for ${f.quiet} min. Open the session and check whether it is stuck` };
   if (f.active || f.agents) return { state: 'working', detail: f.agents ? `${f.agents} agent${f.agents > 1 ? 's' : ''}` : 'director' };
   if (f.logStatus === 'BLOCKED') return { state: 'blocked', detail: 'its last report asks for a decision' };
-  return { state: 'idle' };
+  return { state: 'idle', ...(f.failed && { detail: 'its last turn failed. Check that its model still answers' }) };
 }
 
 export async function observe(root, config, api = opencode) {
@@ -79,11 +78,15 @@ export async function observe(root, config, api = opencode) {
   const parked = parkedChanges(root, paths);
   const trees = worktrees(root);
   const running = Object.keys((await api('get', '/api/session/active')) || {});
-  const children = new Map();
+  const children = new Map(), touched = new Map();
+  const touch = (id, time) => time > (touched.get(id) || 0) && touched.set(id, time);
   for (const id of running) {
     // A session can end between the two requests.
-    const parent = (await api('get', '/api/session/' + id).catch(() => null))?.parentID;
+    const session = await api('get', '/api/session/' + id).catch(() => null);
+    const parent = session?.parentID;
     if (parent) children.set(parent, (children.get(parent) || 0) + 1);
+    // An agent's activity counts for the director that waits for it.
+    touch(parent || id, Math.max(session?.time?.updated || 0, session?.time?.busy || 0));
   }
   const ledger = gate(recordPath(root, paths.state), config.loops);
   try {
@@ -122,12 +125,15 @@ export async function observe(root, config, api = opencode) {
         const shells = (await api('get', '/api/shell' + at)) || [];
         const slow = shells.filter((s) => s.status === 'running' && !/ gate watch /.test(s.command) && Date.now() - s.time.started > LONG)
           .sort((a, b) => a.time.started - b.time.started)[0];
+        const last = touched.get(f.session);
+        if (last && Date.now() - last > LONG) f.quiet = Math.floor((Date.now() - last) / 60000);
+        if (!f.active && !f.agents) f.failed = (await api('get', '/api/session/' + f.session).catch(() => null))?.outcome === 'failed';
         if (slow) f.long = { command: slow.command.replace(/\s+/g, ' ').slice(0, 100), minutes: Math.floor((Date.now() - slow.time.started) / 60000) };
       }
       Object.assign(f, classify(f));
       // Replaces `gate watch` while this runs. A run is renewed only when every
       // open run of the feature still has a live agent.
-      if (['working', 'long command'].includes(f.state) && open.length && f.agents >= open.length) for (const r of open) ledger.signal(r.run, 'heartbeat');
+      if (['working', 'long command', 'quiet'].includes(f.state) && open.length && f.agents >= open.length) for (const r of open) ledger.signal(r.run, 'heartbeat');
       list.push(f);
     }
     return { features: list, free };
@@ -155,7 +161,7 @@ export function plan({ features, free }, memory) {
     seen.idle = f.state === 'idle' ? seen.idle + 1 : 0;
     memory.set(f.id, seen);
     if (f.state !== 'idle') continue;
-    if (seen.nudges >= NUDGES) Object.assign(f, { state: 'needs you', detail: `no progress after ${NUDGES} prompts` });
+    if (seen.nudges >= NUDGES) Object.assign(f, { state: 'needs you', detail: `no progress after ${NUDGES} prompts${f.failed ? '. Its last turn failed, so check its model' : ''}` });
     else if (slots <= 0) Object.assign(f, { state: 'waiting', detail: 'for a free agent slot' });
     else if (seen.idle >= 2) {
       // Two rounds in a row: a finished agent may be about to wake it.
@@ -174,27 +180,58 @@ function table({ features, free }) {
   return [...features.map((f) => `  ${f.id.padEnd(width)}  ${f.state}${f.detail ? ' · ' + f.detail : ''}`), `  ${free} agent slots free`].join('\n');
 }
 
+const pidFile = (root, paths) => recordPath(root, paths.state, 'supervisor.pid');
+
+/** The running supervisor's process ID, or 0. */
+export function supervisor(root, paths) {
+  const file = pidFile(root, paths);
+  const pid = existsSync(file) ? Number(readFileSync(file, 'utf8')) : 0;
+  if (!Number.isInteger(pid) || pid <= 0) return 0;
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    if (e.code !== 'EPERM') return 0;
+  }
+  // A leftover file can name a reused process ID, so an old one does not count.
+  return Date.now() - statSync(file).mtimeMs < 10 * 60000 ? pid : 0;
+}
+
 // Two supervisors would prompt the same director twice.
 function lock(root, paths) {
-  const file = recordPath(root, paths.state, 'supervisor.pid');
-  const pid = existsSync(file) ? Number(readFileSync(file, 'utf8')) : 0;
-  if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
-    let alive = true;
-    try {
-      process.kill(pid, 0);
-    } catch (e) {
-      alive = e.code === 'EPERM';
-    }
-    // A leftover file can name a reused process ID, so an old one does not count.
-    if (alive && Date.now() - statSync(file).mtimeMs < 10 * 60000) throw Error(`A supervisor is already running (process ${pid})`);
-  }
-  const renew = () => writeFileSync(file, String(process.pid), { mode: 0o600 });
+  const pid = supervisor(root, paths);
+  if (pid && pid !== process.pid) throw Error(`A supervisor is already running (process ${pid})`);
+  mkdirSync(recordPath(root, paths.state), { recursive: true, mode: 0o700 });
+  const renew = () => writeFileSync(pidFile(root, paths), String(process.pid), { mode: 0o600 });
   renew();
   return renew;
 }
 
+/** Run the supervisor without a terminal. Its output goes to the state folder. */
+export function background(root, config, args, start = spawn) {
+  const pid = supervisor(root, config.paths);
+  if (pid) throw Error(`A supervisor is already running (process ${pid}). Stop it with \`supervise --stop\` to change its options`);
+  mkdirSync(recordPath(root, config.paths.state), { recursive: true, mode: 0o700 });
+  const file = recordPath(root, config.paths.state, 'supervisor.log');
+  const log = openSync(file, 'a', 0o600);
+  try {
+    const child = start(process.execPath, [join(PACKAGE_ROOT, 'bin/software-factory.mjs'), 'supervise', ...args], { cwd: root, detached: true, stdio: ['ignore', log, log] });
+    child.unref();
+    return { pid: child.pid, log: file };
+  } finally {
+    closeSync(log);
+  }
+}
+
+export function stop(root, config) {
+  const pid = supervisor(root, config.paths);
+  if (!pid) return false;
+  process.kill(pid, 'SIGTERM');
+  rmSync(pidFile(root, config.paths), { force: true });
+  return true;
+}
+
 export async function supervise(root, config, options = {}) {
-  const { interval = 30, api = opencode, print = console.log, wait = sleep, rounds = Infinity } = options;
+  const { interval = 30, api = opencode, print = console.log, wait = sleep, rounds = Infinity, track, limit, checkpoint, alert: tell = () => {}, next = advance } = options;
   const renew = lock(root, config.paths);
   const memory = new Map(), alerted = new Map();
   let last;
@@ -210,36 +247,74 @@ export async function supervise(root, config, options = {}) {
       last = text;
       continue;
     }
-    if (!view.features.length) return print('No reserved features. Run `launch <roadmap>` to start some.');
+    let held;
+    const done = view.features.filter((f) => f.state === 'merged').map((f) => f.id);
+    if (track && (done.length || !view.features.length)) {
+      try {
+        const result = next(root, config, track, done, { limit, checkpoint, print });
+        if (result?.started.length) {
+          last = undefined;
+          continue;
+        }
+        if (result) view = await observe(root, config, api);
+      } catch (e) {
+        held = `Cannot continue ${track}: ${String(e.message).split('\n')[0]}`;
+      }
+    }
+    if (!view.features.length) {
+      if (held) print(held);
+      return print(track ? `Nothing in ${track} is ready to start.` : 'No reserved features. Run `launch <roadmap>` to start some.');
+    }
     for (const f of plan(view, memory)) {
       await api('post', `/api/session/${f.session}/prompt`, { text: RESUME(f) }).catch((e) =>
         Object.assign(f, { detail: 'could not be prompted: ' + String(e.message).split('\n')[0] }));
     }
-    const text = table(view);
-    const alert = view.features.some((f) => ATTENTION.has(f.state) && alerted.get(f.id) !== f.state);
+    const text = [table(view), ...(held ? [held] : [])].join('\n');
+    const fresh = view.features.filter((f) => ATTENTION.has(f.state) && alerted.get(f.id) !== f.state);
+    for (const f of fresh) tell(`${f.id}: ${f.state}`, f.detail || 'Open its session');
+    if (held && alerted.get('') !== held) tell('Factory needs you', held);
+    const alert = fresh.length > 0 || (held && alerted.get('') !== held);
+    alerted.set('', held);
     for (const f of view.features) alerted.set(f.id, f.state);
     if (text !== last) print(`${new Date().toLocaleTimeString()}${alert ? '\x07' : ''}\n${text}`);
     last = text;
-    if (view.features.every((f) => ['merged', 'parked'].includes(f.state)))
+    if (view.features.every((f) => ['merged', 'parked'].includes(f.state)) && !held) {
+      tell('Factory finished', 'Every feature is merged or parked');
       return print('Every feature is merged or parked. Return to the coordinator to release them and claim more.');
+    }
   }
 }
 
 export async function main(args) {
-  const options = {};
+  const options = {}, passed = [...args];
   while (args.length) {
     const key = args.shift();
     if (key === '--once') options.once = true;
     else if (key === '--json') options.json = true;
     else if (key === '--interval') options.interval = Number(args.shift());
+    else if (key === '--limit') options.limit = Number(args.shift());
+    else if (key === '--continue' && validName(args[0])) options.track = args.shift();
+    else if (key === '--checkpoint' && args[0] === 'plan') options.checkpoint = args.shift();
+    else if (key === '--background') options.background = true;
+    else if (key === '--no-notify') options.quiet = true;
+    else if (key === '--stop') options.stop = true;
     else throw Error(USAGE);
   }
-  if ((options.json && !options.once) ||
-      (options.interval !== undefined && !(Number.isInteger(options.interval) && options.interval >= 5 && options.interval <= 3600)))
+  const range = (n, low, high) => n === undefined || (Number.isInteger(n) && n >= low && n <= high);
+  if ((options.json && !options.once) || (options.once && (options.track || options.background)) ||
+      (options.stop && Object.keys(options).length > 1) || ((options.limit !== undefined || options.checkpoint) && !options.track) || !range(options.limit, 1, 16) ||
+      !range(options.interval, 5, 3600))
     throw Error(USAGE);
   const { root, config } = project();
   if (readLink(root, config)) throw Error('Run `supervise` in the coordinator checkout');
-  if (!options.once) return supervise(root, config, options);
+  if (options.stop) return console.log(stop(root, config) ? 'Stopped the supervisor. Features keep running.' : 'No supervisor is running.');
+  // Continuing commits and pushes the roadmap, which a person approves otherwise.
+  if (options.track && !config.autoApprove) throw Error('`--continue` commits and pushes the roadmap, so it needs `autoApprove`');
+  if (options.background) {
+    const { pid, log } = background(root, config, passed.filter((arg) => arg !== '--background'));
+    return console.log(`Supervising in the background (process ${pid}). Output: ${log}`);
+  }
+  if (!options.once) return supervise(root, config, { ...options, ...(!options.quiet && { alert: notify }) });
   const view = await observe(root, config);
   if (options.json) console.log(JSON.stringify(view, null, 2));
   else console.log(view.features.length ? table(view) : 'No reserved features.');

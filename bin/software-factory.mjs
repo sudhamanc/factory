@@ -21,10 +21,16 @@ Daily use
   dashboard [--port 4711]          Mission control for this project
   board <command> …                Collaboration board (post, reply, threads, show, ack, fix, verify, close, reopen)
   log --change <id> …              Append a factory log entry; \`log check\` audits logs
-  launch <roadmap-id> [--limit <n>] [--checkpoint plan] [--no-watch]
+  model [--json] | model list      Show the model features run on, or the models available
+  model set <provider/model[#variant]> [--running | --feature <change>]
+                       Check a model and save it for new features, running ones too, or one feature
+  model reset <change>             Return a feature to the project's model
+  launch <roadmap-id> [--limit <n>] [--checkpoint plan] [--continue] [--background | --no-watch]
                        Claim ready features, start their directors and supervise them
-  supervise [--once [--json]] [--interval <seconds>]
-                       Show stalled features and resume idle directors
+  supervise [--once [--json]] [--interval <seconds>] [--no-notify] [--background]
+    [--continue <roadmap-id> [--limit <n>] [--checkpoint plan]] | supervise --stop
+                       Show stalled features and resume idle directors. --continue releases
+                       merged features and starts the next ones
   park <change> [--reason <text>] | park --resume <change> | park --list
                        Set an old change aside so it stops blocking claims
   feature start <change> [--path <dir>] [--session <id>] [--checkpoint plan] [--no-open]
@@ -47,7 +53,8 @@ Daily use
   intake confirm <docs/requirements/x.md>  Record your confirmation (run it yourself; agents are denied)
   telemetry check                  Verify Langfuse credentials and connectivity
 
-Then, in opencode:  /factory-intake <idea>   /factory <requirement>   /factory-status
+Then, in opencode, talk to the coordinator agent, or use:
+                    /factory-intake <idea>   /factory <requirement>   /factory-status
                     /factory-resume <change-id>   /factory-diagnose <change-id> <what went wrong>
 `;
 
@@ -161,6 +168,8 @@ Next steps
       return (await import('../src/cli/launch.mjs')).main(args);
     case 'supervise':
       return (await import('../src/cli/supervise.mjs')).main(args);
+    case 'model':
+      return (await import('../src/cli/model.mjs')).main(args);
     case 'park':
       return (await import('../src/cli/park.mjs')).main(args);
     case 'feature':

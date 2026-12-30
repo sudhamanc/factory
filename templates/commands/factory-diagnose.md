@@ -1,6 +1,6 @@
 ---
 description: Diagnose a factory change's run from its log, board, gate and evidence records (read-only)
-agent: factory
+agent: coordinator
 subagent: false
 ---
 

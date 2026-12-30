@@ -10,6 +10,7 @@ Everything project-specific lives in `.factory/config.json` (plus optional `.fac
     "context": ["docs/architecture.md"]     // extra documents every agent reads (AGENTS.md is automatic)
   },
   "cli": "software-factory",                // how agents call the factory CLI
+  "model": "openrouter/deepseek/deepseek-chat#high", // what features run on; set it with `model set`
   "openspec": "npx -y @fission-ai/openspec@latest",
   "paths": {
     "changes": "openspec/changes",
@@ -27,6 +28,7 @@ Everything project-specific lives in `.factory/config.json` (plus optional `.fac
   "autoApprove": true,                     // integrate without prompts; refuse deleting commands
   "approvals": ["git push *", "git reset --hard *", "git clean *", "rm -rf *"],
   "deny": ["sudo *"],
+  "externalDirectories": [],               // folders outside the project that unattended agents may open
   "developers": {
     "backend-developer": {
       "title": "Senior Backend Engineer",
@@ -68,6 +70,26 @@ This example shows most fields. `init` writes fewer of them, and omitted fields 
 | `loops.test`, `loops.review` | How many test and review cycles the director allows before it escalates to you. |
 | `loops.design` | The same limit for threat-model and spec validation cycles. |
 | `coverage` | Line coverage target, in percent, that the test engineer applies to changed code. |
+
+## The factory's model
+
+`model` names the OpenCode model that every feature runs on, as `provider/model` or `provider/model#variant`. Agent files name none. The coordinator asks for it once, before the first feature. Your conversation with the coordinator uses whatever model you choose in OpenCode.
+
+```bash
+software-factory model                                    # the setting, and what each feature runs on
+software-factory model list                               # models and variants that OpenCode offers
+software-factory model set openrouter/deepseek/deepseek-chat#high   # new features
+software-factory model set <model> --running              # running features too
+software-factory model set <model> --feature add-export   # one feature only
+software-factory model reset add-export                   # back to the project's model
+```
+
+- `model set` asks the model for a short reply and saves only if it answers. Commit `.factory/config.json` afterwards. No `sync` is needed.
+- A running feature changes from its director's next model call. Agents already working finish on the old model.
+- If the model is unavailable when a feature starts, the start fails. No other model is used instead.
+- `null`, the default, leaves the choice to OpenCode.
+- `roles.<id>.model` gives one role its own model and outranks this setting.
+- Each factory log entry names the model that was assigned.
 
 ## Developer roles
 
@@ -112,7 +134,7 @@ The planner creates the assigned task file and the director updates it. The secu
 | `factory-verification-before-completion` | Run every check fresh before claiming it. Treat reports as claims. | director, developers, `devops-engineer`, `test-engineer`, `tech-writer`, both reviewers, `spec-validator` |
 | `factory-receiving-review` | Verify a finding before acting on it, answer it in its thread and push back with evidence. | developers, `devops-engineer`, `test-engineer`, `tech-writer`, `product-analyst`, `solution-architect`, `technical-designer`, `delivery-planner` |
 
-`practices` maps a role ID to its list. The `developers` key applies to every developer role that has no key of its own, and `factory` is the director. Keys you set replace the default list for that role only; other roles keep their defaults. A role's own `skills` follow its practices in the prompt.
+`practices` maps a role ID to its list. The `developers` key applies to every developer role that has no key of its own, `factory` is the director and `coordinator` is the agent you talk to. Keys you set replace the default list for that role only; other roles keep their defaults. A role's own `skills` follow its practices in the prompt.
 
 ```json
 {
@@ -173,10 +195,15 @@ The director can dispatch configured specialists and Explore. Direct edits are l
 | Commit, push, rebase, merge, create a worktree, create or merge a PR (director) | Run | Ask |
 | `deployment.deploy` (DevOps engineer, only with `stages.deploy`) | Run | Ask |
 | `deployment.teardown` | Ask | Ask |
+| Commit and push (coordinator, for roadmaps and the model setting) | Run | Ask |
+| Start features, change the model, park a change, run or stop the supervisor (coordinator) | Ask | Ask |
+| Leave the project folder (every agent except the coordinator) | Refused, except OpenCode's own output and `externalDirectories` | OpenCode's own setting |
 | Force push, `git push --delete`, `gh pr merge --admin` or `--delete-branch` (director) | Refused | Ask |
 | `rm -rf`, `git reset --hard`, `git clean` | Refused | Ask, through the default `approvals` |
 | Other deletions: `rm`, `rmdir`, branches, tags, stashes, worktrees, GitHub data | Refused | No Factory rule, so OpenCode's own default applies. Add them to `approvals` to be asked. |
 | Your own `approvals`, such as `npm publish *` | Ask | Ask |
+
+**Outside folders.** Nobody watches an unattended agent, so a question about an outside folder would stop it. It is refused instead, and the agent carries on. OpenCode also reads `cd packages/app && cd ../..` as leaving the project, so agents are told to run commands from the checkout root. Add folders that agents need to `externalDirectories`, as absolute or `~/` paths, and run `sync`. This is not a sandbox: OpenCode checks folder changes and its file tools, not every path inside a command.
 
 The checks stay in force. `assign` refuses a deployment without current test and review evidence. Before a merge the director runs `dispatch --verify`, which needs the same evidence, a clean checkout and an up-to-date base. That order is an instruction to the director, not a permission rule, so protect the integration branch on GitHub with required checks. A project `AGENTS.md` that requires approval for Git writes still applies: remove that line if you want automatic runs.
 

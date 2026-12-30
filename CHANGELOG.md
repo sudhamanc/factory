@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+One agent to talk to, one model for the factory, and features that keep running. The [proposal](docs/proposals/coordinator.md) explains why.
+
+- **New agent:** `coordinator` answers questions, investigates problems, turns requests into features and starts them after you approve. Run it on a strong model. It cannot write product code or specs, merge or deploy.
+- **Changed role:** `factory` now directs one feature only. Intake, scope, diagnosis, status and roadmap updates moved to `coordinator`, and so did the commands for them.
+- `model` sets the model that features run on, once per project. `model set` checks that it answers, and can also change running features or a single one. A feature never starts on another model instead. Log entries name the model.
+- **Changed default:** with `autoApprove` on, unattended agents are refused folders outside the project instead of waiting for an answer. `externalDirectories` lists exceptions.
+- `supervise` shows desktop notifications, reports `quiet` features and failed turns, and runs in the background with `--background` and `--stop`.
+- `supervise --continue <roadmap>` and `launch --continue` release merged features and start the next ones. Off by default.
+- Upgrade: run `software-factory sync`, then start a fresh session with the `coordinator` agent.
+
 A dashboard that shows the project's state at a glance.
 
 - Home opens with what is running, what needs you and how far each started feature is. Pause, Resume and Retry sit beside each run.

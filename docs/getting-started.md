@@ -43,15 +43,15 @@ Presets: `fullstack` (default) creates `backend-developer` and `frontend-develop
 5. Run `software-factory sync`, then `software-factory standards --before-brief`.
 6. In a Git project, commit the setup files, including `.opencode/` and the OpenSpec skills in `.agents/skills/`. Each feature worktree starts from that commit, and `launch` refuses to start while a required skill is missing from it.
 
-Optional: make the orchestrator the default agent in `opencode.jsonc`:
+Optional: make the coordinator the default agent in `opencode.jsonc`:
 
 ```jsonc
-{ "default_agent": "factory" }
+{ "default_agent": "coordinator" }
 ```
 
 ## 4. Run it
 
-In opencode:
+In opencode, choose the `coordinator` agent and a strong model, then talk to it. It answers questions, investigates problems and plans features. These commands reach it too, except `/factory-resume`, which belongs in a feature's own checkout:
 
 ```text
 /factory-intake Customers want to export their orders       # interview, then a requirements doc to confirm
@@ -64,7 +64,9 @@ In opencode:
 
 The solution architect uses the `architecture-brief` skill to establish `docs/architecture/brief.md` before feature delivery. A custom `paths.docs` changes the brief's parent directory. Use `software-factory standards` for the offline readiness check and `software-factory doctor` for the full environment check.
 
-In a Git project, `/factory` stops once the roadmap is ready. Commit the plan, then start the features from a terminal in the coordinator checkout:
+Before the first feature, the coordinator asks which model the factory should run on and [saves it](configuration.md#the-factorys-model).
+
+In a Git project it commits the roadmap and asks to start the features. You can also start them from a terminal in the coordinator checkout:
 
 ```bash
 software-factory dispatch <roadmap> --check   # rows that block parallel work
@@ -73,7 +75,7 @@ software-factory launch <roadmap>             # claim, start and supervise the r
 
 Add `--checkpoint plan` to `launch` to approve each feature's plan before its build.
 
-`launch` keeps running and shows [which features need you](how-it-works.md#supervising-features). Run it again after you release merged features. Read the [limits of unattended runs](how-it-works.md#limits-of-unattended-runs) first.
+`launch` keeps running and shows [which features need you](how-it-works.md#supervising-features). `--background` frees the terminal, and `--continue` [starts the next features](how-it-works.md#continuing-between-features) after each merge. Read the [limits of unattended runs](how-it-works.md#limits-of-unattended-runs) first.
 
 Watch progress with `software-factory dashboard` (http://localhost:4711).
 
@@ -84,6 +86,8 @@ cd ~/factory && git pull && npm install       # or npm install -g github:sudhama
 cd my-project && software-factory sync         # re-render agents from the new templates
 software-factory doctor
 ```
+
+This version adds the `coordinator` agent and moves intake, scope and roadmap work from `factory` to it. Start a fresh session with `coordinator`, change `default_agent` if you set it, and choose the factory's model when it asks.
 
 In a Git project, move running features like this:
 
@@ -114,4 +118,4 @@ Remove feature worktrees first, with `git worktree remove`. They are in `../<pro
 | Optional: `openspec/`, `.agents/skills/openspec*/` | Specifications, changes and OpenSpec's skills |
 | Optional: `.opencode/skills/architecture-brief/`, `docs/requirements/`, `docs/roadmap/`, `docs/architecture/` | Starter skill and project documents |
 
-`init` may also have created `AGENTS.md` and `README.md`. Keep them if you have edited them. If you set `default_agent` to `factory` or added the tracing plugin, undo that in your OpenCode configuration.
+`init` may also have created `AGENTS.md` and `README.md`. Keep them if you have edited them. If you set `default_agent` to `coordinator` or `factory` or added the tracing plugin, undo that in your OpenCode configuration.

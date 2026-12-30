@@ -1,5 +1,16 @@
 # How the factory works
 
+## Who does what
+
+| Part | What it is | Job |
+|---|---|---|
+| `coordinator` | Agent you talk to, in the main checkout | Answers questions, investigates problems, plans features, starts them and explains what waits for you |
+| `factory` | Agent, one per feature, in the feature's own checkout | Directs the feature from requirements to merge without you |
+| Specialists | Agents the director starts | Write, build, test and review |
+| `supervise` | Code, not an agent | Finds stalls, resumes directors, alerts you and can start the next features |
+
+Use a strong model for the coordinator. Features run on [the factory's model](configuration.md#the-factorys-model), which can be cheaper, because every step is checked. The [proposal](proposals/coordinator.md) records why the work is split this way.
+
 ## Pipeline
 
 ```mermaid
@@ -25,13 +36,13 @@ flowchart LR
 | Test | test-engineer | tests, `factory/test-report.md` | every scenario and review-focus item traced, coverage (≤ 3 cycles) |
 | Review | code-reviewer + security-reviewer | `review-code.md`, `review-security.md` | both PASS (≤ 2 cycles) |
 | Deploy* | devops-engineer | `factory/deploy-report.md` | current test and review evidence before it starts, then smoke green, or skip/decline recorded |
-| Archive | factory | archived change, roadmap `done` | Definition of Done |
+| Archive | factory, then coordinator or `supervise --continue` | archived and merged change, then roadmap `done` | Definition of Done |
 
 \* configurable in `stages`. The cycle limits come from [`loops`](configuration.md#other-settings).
 
 ## Requirements intake
 
-`/factory-intake <idea>` runs before the pipeline when no written statement of intent exists. The director loads the `factory-requirements-intake` skill, interviews the human one question at a time, offers scope options and plays its understanding back in short sections. After approval it dispatches the product analyst in mode `intake` (change `intake`, stage `intake`), which writes exactly one `docs/requirements/<initiative-id>.md`. The handoff check rejects any other write.
+`/factory-intake <idea>` runs before the pipeline when no written statement of intent exists. The coordinator loads the `factory-requirements-intake` skill, interviews the human one question at a time, offers scope options and plays its understanding back in short sections. After approval it dispatches the product analyst in mode `intake` (change `intake`, stage `intake`), which writes exactly one `docs/requirements/<initiative-id>.md`. The handoff check rejects any other write.
 
 The human reads the document and records a confirmation from their own terminal:
 
@@ -64,7 +75,7 @@ flowchart LR
 
 ## Diagnosing a run
 
-`/factory-diagnose <change-id> <what went wrong>` is read-only. The director loads the `factory-diagnosing-runs` skill and starts from the CLI:
+`/factory-diagnose <change-id> <what went wrong>` is read-only. The coordinator loads the `factory-diagnosing-runs` skill and starts from the CLI:
 
 ```bash
 software-factory diagnose add-slugs
@@ -79,7 +90,7 @@ The [eval harness](../evals/README.md) checks whether prompts change what a mode
 
 ## Parallel delivery
 
-The product analyst splits the requirement into demoable features before design. Even a single atomic outcome gets a roadmap row. Each feature is one OpenSpec change. The director dispatches OpenCode subagents. The CLI selects and reserves work locally. Only `launch` and `feature start`, which you run yourself, create a branch or open a session. The only command that contacts the Git remote is `supervise`, which `launch` also starts. It runs `git fetch` to see whether a finished feature was merged.
+The product analyst splits the requirement into demoable features before design. Even a single atomic outcome gets a roadmap row. Each feature is one OpenSpec change. The director dispatches OpenCode subagents. The CLI selects and reserves work locally. Only `launch` and `feature start` create a branch or open a session. You run them, or approve the coordinator's request to run `launch`. The only command that contacts the Git remote is `supervise`, which `launch` also starts. It runs `git fetch` to see whether a finished feature was merged, and with `--continue` it also pushes the roadmap.
 
 1. Preview the [roadmap](dashboard.md) from one coordinator checkout with `software-factory dispatch launch` for `docs/roadmap/launch.md`. Use lowercase kebab-case ids, comma-separated capability names, explicit dependencies and a final `Writes` column of literal project-relative files or directory prefixes. Include shared contracts, tests and lockfiles. Write `exclusive` for a feature that must run alone. `software-factory dispatch launch --check` names every row that blocks others, each shared path and any active change outside the roadmaps.
 2. After the standards gate, `software-factory dispatch launch --claim --limit 4` reserves independent features in one SQLite transaction. It refuses a roadmap that fails the check. Limits are 1–16, default [`parallel.features`](configuration.md#parallel-work). Only the new ready set may start. Active features and existing reservations consume slots, except features waiting for a person or a merge (`blocked`, `review`, `integrating`), which keep only their files. Missing archive evidence, dependency cycles, path overlaps and shared capabilities prevent unsafe dispatch. `assign` separately limits running agents across all features to `parallel.agents`.
@@ -91,25 +102,26 @@ Reservations persist in the coordinator's ignored state directory. All directors
 
 ### Feature sessions
 
-An OpenCode subagent always works in its parent session's directory, so one director cannot run agents in several worktrees. `software-factory feature start <change>` gives each reserved feature its own director. `launch` does the same for every claimed feature without opening a terminal for each. Run either one in the coordinator checkout. Agents are not permitted to run them.
+An OpenCode subagent always works in its parent session's directory, so one director cannot run agents in several worktrees. `software-factory feature start <change>` gives each reserved feature its own director. `launch` does the same for every claimed feature without opening a terminal for each. Run either one in the coordinator checkout. The coordinator may run `launch` with your approval. No other agent may run them.
 
 1. It requires a reservation from `dispatch --claim` and a commit that holds the setup files, the skills in `.opencode/skills/` and `.agents/skills/`, the architecture brief and the roadmap row. It creates a [Git worktree](https://git-scm.com/docs/git-worktree) on `change/<id>` from the current commit, by default at `../<project>-worktrees/<id>` (`--path` changes it).
 2. It runs `sync --change <id>` and the standards check there, and links the worktree to the coordinator in its ignored state directory.
-3. It starts a session there with the `factory` agent through OpenCode's background server and opens it in your terminal. Running the command again reopens the same session. `--no-open` only prepares the worktree.
+3. It starts a session there with the `factory` agent through OpenCode's background server and opens it in your terminal. Running the command again reopens the same session. `--no-open` only prepares the worktree. A new session uses [the factory's model](configuration.md#the-factorys-model).
 
 Add `--checkpoint plan` to `launch` or `feature start` to approve each plan before its build. The new director does not see options you typed in the coordinator. The request is stored with the worktree, so later starts and `supervise` keep it. A director that is already open is told once. If its build has started, it tells you instead of pausing. With `--no-open`, the director hears of it when you open the feature. Repeat the option when you launch further features.
 
-In a feature checkout, `assign`, `handoff`, `gate` and `diagnose` use the coordinator's ledger, so pauses, the agent limit and the dashboard cover every feature. Tests, evidence and the factory log stay with the feature. After integration, return to the coordinator. Its director marks the row `done` and releases the reservation. Remove the worktree yourself with `git worktree remove`.
+In a feature checkout, `assign`, `handoff`, `gate` and `diagnose` use the coordinator's ledger, so pauses, the agent limit and the dashboard cover every feature. Tests, evidence and the factory log stay with the feature. After integration, return to the main checkout. The coordinator marks the row `done` and releases the reservation. Remove the worktree yourself with `git worktree remove`.
 
 ### Supervising features
 
-`software-factory supervise` runs in the coordinator and needs OpenCode's background server. `launch` starts it for you. It checks every 30 seconds (`--interval`, 5–3600), prints a table when something changes and rings the terminal bell when a feature starts to need you. Only one supervisor can run per coordinator. It stops when every feature is merged or parked. `--once` prints the current state and prompts nobody, and `--once --json` prints it as JSON.
+`software-factory supervise` runs in the coordinator and needs OpenCode's background server. `launch` starts it for you. It checks every 30 seconds (`--interval`, 5–3600), prints a table when something changes. When a feature starts to need you, it rings the terminal bell and shows a desktop notification on macOS or Linux (`--no-notify` turns that off). `--background` runs it without a terminal and writes to `supervisor.log` in the state directory. `--stop` ends it, and features keep running. Only one supervisor can run per coordinator. It stops when every feature is merged or parked. `--once` prints the current state and prompts nobody, and `--once --json` prints it as JSON.
 
 | State | Meaning |
 |---|---|
 | `working` | The director or one of its agents is running. While each open run has a live agent, its slots are renewed, so `gate watch` is not needed. |
 | `needs approval`, `needs an answer` | A prompt is open in that session. The table shows the command. |
 | `long command` | One command has run for over 20 minutes. It may hang or only be slow, so nothing is stopped. |
+| `quiet` | Agents are running, but nothing has changed for over 20 minutes. Open the session and check. |
 | `not started` | The feature is reserved but has no director. Run `feature start` or `launch`. |
 | `not linked` | The checkout was not opened with `feature start` or `launch`, so its runs are missing from the coordinator. |
 | `held`, `blocked` | You paused a run, or the last report is BLOCKED. |
@@ -123,6 +135,16 @@ In a feature checkout, `assign`, `handoff`, `gate` and `diagnose` use the coordi
 It never answers a prompt for you, and it never prompts a director that is parked, held, blocked or waiting for a person.
 
 `supervise`, `launch` and `feature start` adopt a director session that already runs in the feature's checkout. With several, choose one with `feature start <change> --session <id>`. To move running features to a new Factory version, let their agents finish, run `software-factory feature start <change> --no-open` for each one, then start `supervise`. OpenCode 2.6.7 applies the refreshed permissions and prompts to open sessions. With another version, reopen the sessions. After releasing merged features, run `launch` again to claim the next ones.
+
+### Continuing between features
+
+By default you, or the coordinator, release each merged feature and launch the next. `software-factory supervise --continue <roadmap>` does it for you, and so does `launch <roadmap> --continue`. It needs `autoApprove`. After a merge it:
+
+1. fast-forwards the coordinator's branch and confirms that the change is archived there;
+2. marks the row `done`, commits that one file and pushes it;
+3. releases the reservation and launches what became ready, within `--limit` or `parallel.features`. With `--checkpoint plan`, those features also wait for you to approve their plans.
+
+It stops at the first problem and tells you: uncommitted changes, unpushed commits, a branch that cannot fast-forward, or a roadmap that fails its check. It tries again at each check, so fixing the cause is enough. It ends when nothing is left to start.
 
 ### Limits of unattended runs
 

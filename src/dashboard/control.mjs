@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { MODEL } from '../config.mjs';
 
 const valid = (value) => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,119}$/i.test(value);
 const fresh = (r) => Date.now() - r.time < 60000;
@@ -108,7 +109,7 @@ export function gate(dir, loops) {
           !validAssignment(assigned)
         ) throw Error('invalid');
         if (r) throw Error('conflict');
-        const { files, limit } = fields;
+        const { files, limit, model } = fields;
         if (files !== undefined && !(Array.isArray(files) && files.every((f) => typeof f === 'string'))) throw Error('invalid');
         // Count inside the transaction: several feature directors share this ledger.
         if (limit !== undefined && list('runs').filter(working).length >= limit)
@@ -120,6 +121,7 @@ export function gate(dir, loops) {
           agent: fields.agent,
           assigned,
           ...(files?.length ? { files } : {}),
+          ...(typeof model === 'string' && MODEL.test(model) ? { model } : {}),
           state: 'running',
           revision: 1,
           attempt: 1,

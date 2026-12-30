@@ -17,11 +17,12 @@ src/standards.mjs          offline readiness check
 src/lessons.mjs            review lessons and their provenance
 src/identity.mjs           change, run and agent identifiers
 src/coordinator.mjs        link from a feature checkout to the coordinator's ledger
-src/cli/                   one file per command group: setup (init/sync/doctor), launch, feature, supervise, park,
+src/cli/                   one file per command group: setup (init/sync/doctor), model, launch, feature, supervise,
+                           advance (supervise --continue), notify, park,
                            dispatch, assign, handoff, gate, records, lessons, board, log
 src/dashboard/             local HTTP server and browser app (no build step)
 src/telemetry/             Langfuse credential resolution (plugin + dashboard)
-templates/agents/          agent prompts; developer.md is shared by every developer role
+templates/agents/          agent prompts; coordinator.md talks to the person, factory.md directs a feature, developer.md is shared by every developer role
 templates/commands/        /factory, /factory-status, /factory-resume, /factory-intake, /factory-diagnose
 templates/partials/        context, handoff protocol, board protocol
 templates/skills/          architecture-brief plus the factory-* skills adapted from Superpowers (MIT)

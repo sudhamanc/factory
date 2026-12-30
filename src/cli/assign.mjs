@@ -3,13 +3,15 @@
 // replaces those after a report. Each step keeps its own check.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { coordinator } from '../coordinator.mjs';
+import { loadConfig } from '../config.mjs';
+import { coordinator, readLink } from '../coordinator.mjs';
 import { checkpoint, gate, working } from '../dashboard/control.mjs';
 import { fixTargets } from '../dispatch.mjs';
 import { requireEvidence, requireTest } from '../evidence.mjs';
 import { requireValidation } from '../spec-validation.mjs';
 import { addressedTo, loadMessages, postStatus, threadRows } from './board.mjs';
 import { acceptHandoff, assignedTasks, checkStage, featureCheckout, featureWrites, issueIds, validateHandoff } from './handoff.mjs';
+import { assignedModel } from './model.mjs';
 import { parkedChanges } from './park.mjs';
 import { checkEntry, recordEntry } from './log.mjs';
 import { recordPath, withLogLock } from './records.mjs';
@@ -100,7 +102,10 @@ export async function assign(root, config, { change, stage, agent, assigned = 'n
       .map(({ id, kind, severity, subject }) => ({ id, kind, severity, subject }));
     const run = randomUUID();
     const limit = config.parallel.agents;
-    ledger.signal(run, 'start', { change, stage, agent, assigned, files: declared, limit });
+    // The checkout's own configuration decides a role's model.
+    const local = checkout === root ? config : loadConfig(checkout);
+    const model = assignedModel(local, checkout === root ? null : readLink(checkout, local), agent);
+    ledger.signal(run, 'start', { change, stage, agent, assigned, files: declared, limit, model });
     const status = await postStatus(checkout, config, {
       change, run, stage, subject: `${change}: dispatched ${stage} to ${agent}`, body: `Assigned: ${assigned}`,
     });
@@ -162,7 +167,7 @@ export async function recordHandoff(root, config, run, data, { decision = undefi
     }
     const summary = oneLine(data.summary);
     const entry = {
-      change, stage, agent, status, summary,
+      change, stage, agent, status, summary, model: ledger.lookup(run).model,
       artifacts: data.artifacts.join(', ') || undefined,
       issues: data.issues.map((i) => oneLine(`${i.id} (${i.severity}, ${i.owner}): ${i.detail}`)).join('; ') || undefined,
       decision: decision && oneLine(decision),

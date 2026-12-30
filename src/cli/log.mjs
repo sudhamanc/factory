@@ -34,7 +34,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { validChange } from '../identity.mjs';
-import { project } from '../config.mjs';
+import { MODEL, project } from '../config.mjs';
 import { recordPath, withLogLock } from './records.mjs';
 
 const execFileP = promisify(execFile);
@@ -240,6 +240,7 @@ function appendEntry(args, logPath) {
   lines.push(`- Artifacts: ${typeof args.artifacts === 'string' ? args.artifacts : 'none'}`);
   lines.push(`- Issues: ${typeof args.issues === 'string' ? args.issues : 'none'}`);
   lines.push(`- Decision: ${typeof args.decision === 'string' ? args.decision : '—'}`);
+  if (typeof args.model === 'string' && MODEL.test(args.model)) lines.push(`- Model: ${args.model}`);
   lines.push('');
   const block = lines.join('\n');
 

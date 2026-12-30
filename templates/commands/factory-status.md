@@ -1,6 +1,6 @@
 ---
 description: Show the software factory's status across roadmaps and OpenSpec changes (read-only)
-agent: factory
+agent: coordinator
 subagent: false
 ---
 

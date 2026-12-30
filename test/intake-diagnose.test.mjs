@@ -69,8 +69,10 @@ test('only a person can confirm intake, and requirements stay out of feature wri
     new RegExp(`resource: ${JSON.stringify(resource).replace(/[*]/g, '\\*')}\\n    effect: ${effect}`);
   const factory = files.get('agents/factory.md');
   assert.match(factory, rule('software-factory intake confirm *', 'deny'));
-  assert.match(factory, /## Requirements intake/);
-  assert.match(factory, /## Diagnosing a run/);
+  const lead = files.get('agents/coordinator.md');
+  assert.match(lead, rule('software-factory intake confirm *', 'deny'));
+  assert.match(lead, /## Requirements intake/);
+  assert.match(lead, /## Diagnosing a run/);
   assert.match(files.get('agents/spec-validator.md'), rule('software-factory intake check *', 'allow'));
   assert.match(files.get('agents/spec-validator.md'), /intake check <source>/);
   const developer = files.get('agents/backend-developer.md');
@@ -87,7 +89,7 @@ test('only a person can confirm intake, and requirements stay out of feature wri
       analyst.indexOf('resource: "docs/requirements/*"\n    effect: deny'),
   );
   assert.match(analyst, /## Mode `intake`/);
-  for (const name of ['commands/factory-intake.md', 'commands/factory-diagnose.md']) assert.ok(files.has(name), name);
+  for (const name of ['commands/factory-intake.md', 'commands/factory-diagnose.md']) assert.match(files.get(name), /^agent: coordinator$/m, name);
   assert.match(files.get('commands/factory-intake.md'), /Never run `software-factory intake confirm` yourself/);
 });
 

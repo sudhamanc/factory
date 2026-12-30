@@ -40,7 +40,9 @@ These controls shape and record agent behavior. They cannot prove that a test fa
 |---|---|---|
 | Automatic approval | With [`autoApprove`](configuration.md#automatic-approval), [generated rules](../src/render.mjs) allow the director's Git writes and refuse commands that delete or force-push. | [Permission decisions](../test/agent-permissions.test.mjs) |
 | Deployment evidence | [`assign`](../src/cli/assign.mjs) refuses a deployment without current test and review evidence. | [Assignment checks](../test/assign.test.mjs) |
-| Feature sessions | [`launch`](../src/cli/launch.mjs), [`feature start`](../src/cli/feature.mjs) and [`supervise`](../src/cli/supervise.mjs) start, adopt and prompt directors. Agents are denied all three. | [Feature sessions](../test/feature.test.mjs) |
+| Feature sessions | [`launch`](../src/cli/launch.mjs), [`feature start`](../src/cli/feature.mjs) and [`supervise`](../src/cli/supervise.mjs) start, adopt and prompt directors. The coordinator may run `launch` and the background supervisor after a prompt. Other agents are denied all three. | [Feature sessions](../test/feature.test.mjs) |
+| Coordinator limits | [Its rules](../src/render.mjs) allow roadmap edits and three subagents, and deny building, accepting a spec, confirming intake, merging and deploying. | [Permission decisions](../test/agent-permissions.test.mjs) |
+| Factory model | [`model`](../src/cli/model.mjs) checks a model before saving it, and a start fails rather than fall back. | [Coordinator](../test/coordinator.test.mjs) |
 | Claims and parking | [`dispatch --check`](../src/dispatch.mjs) names rows that block parallel work, and [`park`](../src/cli/park.mjs) sets a change aside. | [Dispatch](../test/dispatch.test.mjs) and [parking](../test/feature.test.mjs) |
 
 Refusals match command text and the evidence check before a merge is a prompt instruction. See the [limits of unattended runs](how-it-works.md#limits-of-unattended-runs).

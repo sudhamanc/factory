@@ -10,6 +10,7 @@ import { rows } from '../dashboard/plan.mjs';
 import { validChange } from '../identity.mjs';
 import { requiredSkills, skillDirs, standards } from '../standards.mjs';
 import { reservations } from './dispatch.mjs';
+import { featureModel, modelRef, requireModel } from './model.mjs';
 import { parkedChanges } from './park.mjs';
 import { recordPath } from './records.mjs';
 import { sync } from './setup.mjs';
@@ -120,8 +121,13 @@ export function startDirector(root, { change, checkout, session }, run = spawnSy
     // Create the session and send its first message through the server. A new
     // terminal can submit --prompt before the project's agents have loaded,
     // and would then start the default agent instead of the director.
+    // An unavailable model stops here. A fallback would change cost and quality unseen.
+    const model = featureModel(loadConfig(root), link);
+    if (model) requireModel(model, checkout, call);
     const post = (path, data) => call('api', 'post', path, '--data', JSON.stringify(data));
-    const result = post('/api/session', { agent: 'factory', title: `${change}: feature director`, location: { directory: checkout } });
+    const result = post('/api/session', {
+      agent: 'factory', title: `${change}: feature director`, location: { directory: checkout }, ...(model && { model: modelRef(model) }),
+    });
     let failed = result.status !== 0;
     try {
       session = JSON.parse(result.stdout).data.id;

@@ -232,10 +232,13 @@ test('rendered roles require the standards gate, dispatch protocol and one check
   assert.doesNotMatch(director, /action: "\*"/);
   assert.match(director, /action: "subagent"\n    resource: "product-analyst"\n    effect: allow/);
   assert.match(director, /action: "read"\n    resource: "\*\.env"\n    effect: deny/);
-  assert.match(director, /standards --before-brief/);
-  assert.match(director, /dispatch <initiative-id> --claim/);
+  assert.doesNotMatch(director, /--before-brief|--claim --limit/);
+  const lead = prompts.get('agents/coordinator.md');
+  assert.match(lead, /standards --before-brief/);
+  assert.match(lead, /dispatch <initiative-id> --check/);
+  assert.match(lead, /dispatch <initiative-id> --claim --limit 1`/);
+  assert.match(lead, /launch <initiative-id> --background/);
   assert.match(director, /--build <id>/);
-  assert.match(director, /--claim --limit 4`/);
   assert.match(director, /allows 8 running agents/);
   assert.match(director, /After \*\*each\*\* accepted report, repeat step 1/);
   assert.match(director, /handoff <expected-run-uuid> --record/);

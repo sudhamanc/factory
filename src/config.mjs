@@ -34,6 +34,9 @@ export const DEFAULTS = {
   factoryVersion: VERSION,
   project: { name: 'Project', context: [] },
   cli: 'software-factory',
+  // The model every feature runs on, as provider/model#variant. `model set`
+  // checks and writes it. Null leaves the choice to OpenCode's default.
+  model: null,
   openspec: 'npx -y @fission-ai/openspec@latest',
   paths: {
     changes: 'openspec/changes',
@@ -56,6 +59,9 @@ export const DEFAULTS = {
   autoApprove: true,
   approvals: ['git push *', 'git reset --hard *', 'git clean *', 'rm -rf *'],
   deny: ['sudo *'],
+  // Folders outside the project that unattended agents may enter. OpenCode's own
+  // output folders are always open. Everything else is refused under `autoApprove`.
+  externalDirectories: [],
   developers: {
     'backend-developer': {
       title: 'Senior Backend Engineer',
@@ -98,6 +104,7 @@ export const DEFAULTS = {
   // render the skills without assigning them.
   practices: {
     factory: [VERIFICATION],
+    coordinator: [DEBUGGING, VERIFICATION],
     developers: [TDD, DEBUGGING, VERIFICATION, REVIEW],
     'devops-engineer': [DEBUGGING, VERIFICATION, REVIEW],
     'test-engineer': [DEBUGGING, VERIFICATION, REVIEW],
@@ -174,8 +181,10 @@ export function roleWrites(config, id) {
 
 const ID = /^[a-z][a-z0-9-]{1,40}$/;
 const RESERVED = new Set([
-  ...CORE_ROLES, 'factory', 'build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary', 'constructor',
+  ...CORE_ROLES, 'factory', 'coordinator', 'build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary', 'constructor',
 ]);
+// OpenCode's short model form: provider/model with an optional #variant.
+export const MODEL = /^[A-Za-z0-9][\w.@-]*\/[\w.@:/+-]+(?:#[\w.@:+-]+)?$/;
 const singleLine = (v) => typeof v === 'string' && !!v.trim() && !/[\p{Cc}\u2028\u2029]/u.test(v);
 const strings = (v) => Array.isArray(v) && v.every(singleLine);
 const literalCommand = (v) => singleLine(v) && /^[a-zA-Z0-9_./@][a-zA-Z0-9_./@+-]*(?: [a-zA-Z0-9_./:@=+-]+)*$/.test(v);
@@ -193,9 +202,7 @@ function validateRole(errors, key, spec, developer) {
   }
   if (spec.color !== undefined && (typeof spec.color !== 'string' || !/^#[a-fA-F0-9]{6}$/.test(spec.color)))
     errors.push(key + '.color: expected a six-digit hex color such as #16a34a');
-  // OpenCode's short model form: provider/model with an optional #variant.
-  if (spec.model !== undefined && (typeof spec.model !== 'string' ||
-      !/^[A-Za-z0-9][\w.@-]*\/[\w.@:/+-]+(?:#[\w.@:+-]+)?$/.test(spec.model)))
+  if (spec.model !== undefined && (typeof spec.model !== 'string' || !MODEL.test(spec.model)))
     errors.push(key + '.model: expected provider/model, optionally with #variant');
 }
 
@@ -203,7 +210,7 @@ function validatePractices(errors, config) {
   const { practices } = config;
   if (practices === false) return;
   if (!isObject(practices)) return errors.push('practices: expected false or a map of role ids to practice skills');
-  const roles = new Set(['factory', 'developers', ...CORE_ROLES, ...Object.keys(config.developers || {})]);
+  const roles = new Set(['factory', 'coordinator', 'developers', ...CORE_ROLES, ...Object.keys(config.developers || {})]);
   for (const [id, list] of Object.entries(practices)) {
     if (!roles.has(id)) errors.push('practices.' + id + ': unknown role');
     if (!Array.isArray(list) || !list.every((name) => PRACTICES.includes(name)) || new Set(list).size !== list.length)
@@ -260,6 +267,10 @@ export function validate(config) {
   if (config.stages?.deploy || config.deployment !== undefined) validateDeployment(errors, config.deployment);
   if (!strings(config.approvals) || !strings(config.deny)) errors.push('approvals and deny must be lists of commands');
   if (typeof config.autoApprove !== 'boolean') errors.push('autoApprove: expected a boolean');
+  if (config.model !== null && (typeof config.model !== 'string' || !MODEL.test(config.model)))
+    errors.push('model: expected provider/model, optionally with #variant');
+  if (!strings(config.externalDirectories) || !config.externalDirectories.every((dir) => /^(?:\/|~\/|[A-Za-z]:[\\/])./.test(dir) && !/^[/~*]+$/.test(dir)))
+    errors.push('externalDirectories: list absolute folders, such as /srv/shared');
   if (!literalCommand(config.cli)) errors.push('cli: expected a literal command');
   validatePractices(errors, config);
   for (const key of Object.keys(DEFAULTS.evidence))
